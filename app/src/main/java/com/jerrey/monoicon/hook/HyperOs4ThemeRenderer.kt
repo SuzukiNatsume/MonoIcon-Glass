@@ -146,7 +146,7 @@ internal object HyperOs4ThemeRenderer {
         }
         return digest("monoicon-theme-192-v1", Build.FINGERPRINT, module.longVersionCode.toString(),
             module.lastUpdateTime.toString(), qualifiers, settings.style.theme, settings.style.engine,
-            settings.style.variant, settings.foreground.toString(), settings.background.toString())
+            settings.style.variant, settings.style.glass.name, settings.foreground.toString(), settings.background.toString())
     }
 
     internal fun apkStamp(environment: String, appearance: EffectiveIconStyle, version: Long, updated: Long,

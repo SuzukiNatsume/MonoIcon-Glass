@@ -1,5 +1,6 @@
 package com.jerrey.monoicon.hook
 
+import com.jerrey.monoicon.theme.render.GlassMode
 import com.jerrey.monoicon.config.ConfigManager
 import com.jerrey.monoicon.config.AppIconOverrides
 import com.jerrey.monoicon.config.AppIconOverridesCodec
@@ -19,9 +20,10 @@ internal data class HyperOs4IconStyle(
     val appOverrides: Map<String, AppIconOverrides> = emptyMap(),
     val generatedArtworkRoundnessPercent: Int = 0,
     val generatedArtworkFollowIconRoundness: Boolean = false,
+    val glass: GlassMode = GlassMode.OFF,
 ) {
     fun signature(): String {
-        val fields = listOf("icon-style-v13-source-chain", theme, engine, variant, circle.toString(),
+        val fields = listOf("icon-style-v13-source-chain", theme, engine, variant, glass.name, circle.toString(),
             roundnessPercent.coerceIn(0, 100).toString(), sizePercent.coerceIn(0, 100).toString(),
             generatedBorderPercent.coerceIn(0, 100).toString(), sourceChain.encode(),
             generatedArtworkRoundnessPercent.coerceIn(0, 100).toString(),
@@ -33,6 +35,7 @@ internal data class HyperOs4IconStyle(
 
     companion object {
         fun current(engine: String): HyperOs4IconStyle = HyperOs4IconStyle(
+            glass = ConfigManager.glassMode(),
             theme = ConfigManager.getThemeIdFromUi(),
             engine = engine,
             variant = ConfigManager.getVariantIdFromUi(),

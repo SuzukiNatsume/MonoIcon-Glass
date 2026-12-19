@@ -2,6 +2,8 @@ package com.jerrey.monoicon.ui.screens
 
 import android.content.ComponentName
 import android.content.Context
+import com.jerrey.monoicon.hook.HyperOs4Environment
+import com.jerrey.monoicon.theme.render.GlassMode
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -132,6 +134,10 @@ object IconStylePreviewRepository {
         generatedIconBorderRatio: Float = 1f,
         generatedArtworkRadiusFraction: Float = 0f,
     ): List<Bitmap> = withContext(Dispatchers.Default) {
+        val glass = if (HyperOs4Environment.isVersion4()) {
+            com.jerrey.monoicon.config.ConfigManager.glassMode()
+                .resolve(android.content.res.Resources.getSystem().configuration.isNightModeActive)
+        } else GlassMode.OFF
         examples.map { example ->
             currentCoroutineContext().ensureActive()
             if (example.source == null) {
@@ -145,6 +151,7 @@ object IconStylePreviewRepository {
                 tonal = example.tonal,
                 generatedArtworkRadiusFraction = generatedArtworkRadiusFraction,
             )
+            drawable.glass = glass
             Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888).also { bitmap ->
                 drawable.setBounds(0, 0, SIZE, SIZE)
                 drawable.draw(Canvas(bitmap))

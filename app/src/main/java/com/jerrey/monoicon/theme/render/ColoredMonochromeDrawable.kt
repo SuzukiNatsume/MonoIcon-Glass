@@ -115,6 +115,7 @@ class ColoredMonochromeDrawable private constructor(
     @Volatile private var paletteObserved = false
     private var alphaValue: Int = 255
     private var composite: AdaptiveIconDrawable
+    internal var glass = GlassMode.OFF
     private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val plateRect = RectF()
@@ -217,6 +218,16 @@ class ColoredMonochromeDrawable private constructor(
             )
             largeGeometryBounds = Rect(target)
         }
+        if (glass != GlassMode.OFF) {
+            val save = if (alphaValue < 255) canvas.saveLayerAlpha(plateRect, alphaValue) else -1
+            try {
+                GlassTile.draw(canvas, plateRect, largeRadius, roundedArtworkMask ?: sourceMask,
+                    adjustedGlyphRect, glass, currentColor, tonal)
+            } finally {
+                if (save >= 0) canvas.restoreToCount(save)
+            }
+            return
+        }
         platePaint.color = currentPlateColor
         if (glyphTint != currentColor || glyphPlateTint != currentPlateColor) {
             glyphPaint.colorFilter = artworkFilter(currentColor, currentPlateColor)
@@ -261,6 +272,7 @@ class ColoredMonochromeDrawable private constructor(
             sourceMask, sourceColor, sourcePlateColor, sourceShape, width, height, appearance, dynamicColors,
             borderRatio, adjustGeneratedBorder, tonal, identity, artworkRadiusFraction,
         ).also {
+            it.glass = glass
             it.setBounds(0, 0, width, height)
             it.alpha = alphaValue
         }
@@ -399,7 +411,7 @@ class ColoredMonochromeDrawable private constructor(
 
     override fun getConstantState(): ConstantState =
         ColoredMonoState(sourceMask, sourceColor, sourcePlateColor, sourceShape, largeIconWidth, largeIconHeight,
-            appearance, dynamicColors, borderRatio, adjustGeneratedBorder, tonal, identity, artworkRadiusFraction)
+            appearance, dynamicColors, borderRatio, adjustGeneratedBorder, tonal, identity, artworkRadiusFraction, glass)
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
@@ -460,10 +472,11 @@ class ColoredMonochromeDrawable private constructor(
         private val tonal: Boolean,
         private val identity: String?,
         private val artworkRadiusFraction: Float,
+        private val glass: GlassMode,
     ) : ConstantState() {
         override fun newDrawable(): Drawable =
             ColoredMonochromeDrawable(mask, color, plateColor, shape, width, height, appearance, dynamicColors,
-                borderRatio, adjustGeneratedBorder, tonal, identity, artworkRadiusFraction)
+                borderRatio, adjustGeneratedBorder, tonal, identity, artworkRadiusFraction).also { it.glass = glass }
         override fun getChangingConfigurations(): Int = 0
     }
 }

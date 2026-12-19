@@ -127,7 +127,9 @@ internal data class HyperOs4RenderSettings(
         val generated = strategy.generate(raw, identity, packageDefault = packageDefault) ?: return null
         val mask = generated.mask ?: return null
         val recipe = ThemedIconBuilder.Recipe(mask, foreground, background, generated.source, generated.tonal, identity)
-        return ThemedIconBuilder.drawable(recipe, appearance, dynamicColors = false)
+        return ThemedIconBuilder.drawable(recipe, appearance, dynamicColors = false).also {
+            it.drawable.glass = style.glass.resolve(configuration.isNightModeActive)
+        }
     }
 
     companion object {

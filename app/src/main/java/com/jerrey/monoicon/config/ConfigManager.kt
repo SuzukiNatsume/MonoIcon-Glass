@@ -1,5 +1,6 @@
 package com.jerrey.monoicon.config
 
+import com.jerrey.monoicon.theme.render.GlassMode
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
@@ -53,6 +54,7 @@ object ConfigManager {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_SAFETY_BLOCKED = "safety_blocked"
     private const val KEY_THEME_ID = "theme_id"
+    const val KEY_GLASS = "glass_mode"
     private const val KEY_VARIANT_ID = "variant_id"
     private const val KEY_LAWNICONS_ENABLED = "lawnicons_enabled"
     private const val KEY_LAWNICONS_DISABLED_PACKAGES = "lawnicons_disabled_packages"
@@ -72,7 +74,7 @@ object ConfigManager {
     private const val KEY_LANGUAGE = "ui_language"
     private const val KEY_PENDING_REMOTE = "pending_remote_keys"
     private val uiKeys = setOf(
-        KEY_ENABLED, KEY_SAFETY_BLOCKED, KEY_THEME_ID, KEY_VARIANT_ID,
+        KEY_ENABLED, KEY_SAFETY_BLOCKED, KEY_THEME_ID, KEY_VARIANT_ID, KEY_GLASS,
         KEY_CIRCLE_ICONS, KEY_NOTIFICATION_ICONS, KEY_LANGUAGE,
         KEY_COLOR_ENGINE_ID, KEY_WALLPAPER_COLOR_MODE,
         KEY_ICON_ROUNDNESS, KEY_ICON_SIZE, KEY_GENERATED_ICON_BORDER,
@@ -534,6 +536,13 @@ object ConfigManager {
     }
 
     /** UI side: reads the selected Variant from remote preferences. */
+    internal fun glassMode(): GlassMode {
+        val id = readUiString(KEY_GLASS, GlassMode.OFF.name)
+        return GlassMode.entries.firstOrNull { it.name == id } ?: GlassMode.OFF
+    }
+
+    internal fun setGlassMode(mode: GlassMode) = writeUiPreference(KEY_GLASS, mode.name)
+
     fun getVariantIdFromUi(): String = readUiString(KEY_VARIANT_ID, "tonal_spot")
 
     /** Persists the selected Google 2025 Variant. */

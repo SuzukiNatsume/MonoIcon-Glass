@@ -2,6 +2,8 @@
 // Source revision: 2fe188310309bd7a7c9b5a80beed6f14469c6cd2.
 package com.jerrey.monoicon.ui.screens
 
+import com.jerrey.monoicon.theme.render.GlassMode
+import com.jerrey.monoicon.hook.HyperOs4Environment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -176,6 +178,24 @@ fun IconStyleScreen(
                     modifier = Modifier.testTag("open-wallpaper-color-source"),
                     onClick = onOpenWallpaperColorSource,
                 )
+                if (HyperOs4Environment.isVersion4()) {
+                    var glass by remember { mutableStateOf(ConfigManager.glassMode()) }
+                    val zh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "zh"
+                    OverlayDropdownPreference(
+                        title = if (zh) "透明玻璃" else "Glass icons",
+                        summary = if (zh) "自动模式跟随系统深浅色，着色模式使用主题色" else
+                            "Auto follows system appearance. Tinted uses the theme color.",
+                        items = if (zh) listOf("关闭", "自动", "浅色", "深色", "着色") else
+                            listOf("Off", "Auto", "Light", "Dark", "Tinted"),
+                        selectedIndex = glass.ordinal,
+                        startAction = { IconStylePreferenceIcon(Icons.Rounded.Style) },
+                        modifier = Modifier.testTag("glass-mode"),
+                        onSelectedIndexChange = {
+                            glass = GlassMode.entries[it]
+                            ConfigManager.setGlassMode(glass)
+                        },
+                    )
+                }
                 val engines = IconColorEngineId.entries
                 val selectedEngine = IconColorEngineId.fromId(colorEngine)
                 val engineSummary = when (selectedEngine) {
@@ -250,7 +270,7 @@ internal fun GlobalIconStylePreview(variant: String) {
             scope.launch {
                 defaults = ConfigManager.getEffectiveIconStyleFromUi(null)
                 colorEngine = ConfigManager.getColorEngineIdFromUi()
-                if (key == null) revision++
+                if (key == null || key == ConfigManager.KEY_GLASS) revision++
             }
         }
         ConfigManager.addOnConfigChangedListener(listener)

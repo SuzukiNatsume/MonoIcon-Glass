@@ -7,11 +7,24 @@ import com.jerrey.monoicon.config.IconSourceChain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import com.jerrey.monoicon.theme.render.GlassMode
 
 class HyperOs4IconStyleTest {
     private val original = HyperOs4IconStyle(
         "pixel_default", "material_2025", "tonal_spot", false, IconSourceChain.DEFAULT,
     )
+
+    @Test fun glassModesInvalidateExportsAndOnlyAutoFollowsSystem() {
+        val signatures = GlassMode.entries.map { original.copy(glass = it).signature() }
+        assertEquals(GlassMode.entries.size, signatures.distinct().size)
+        assertEquals(GlassMode.OFF, original.glass)
+        assertEquals(GlassMode.LIGHT, GlassMode.AUTO.resolve(false))
+        assertEquals(GlassMode.DARK, GlassMode.AUTO.resolve(true))
+        for (mode in GlassMode.entries - GlassMode.AUTO) {
+            assertEquals(mode, mode.resolve(false))
+            assertEquals(mode, mode.resolve(true))
+        }
+    }
 
     @Test fun containedBorderInvalidatesPreviouslyExportedIcons() {
         // Published v8 signature for these settings, before complete-artwork containment.
