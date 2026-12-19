@@ -79,8 +79,9 @@ internal object HyperOs4ThemeRenderer {
                         runCatching(recover).getOrNull()
                     }
                     try {
-                        val source = raw ?: return@png false
-                        val drawable = runCatching { settings.build(source, SIZE) }.getOrNull() ?: return@png false
+                        val drawable = settings.build(raw, SIZE) {
+                            runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(pkg.substringAfterLast('.'))
+                        }
                         drawable.writeHyperOsPng(file, SIZE, SIZE)
                     } catch (failure: Exception) {
                         throw IOException("Could not write the PNG for $identity", failure)
@@ -122,7 +123,7 @@ internal object HyperOs4ThemeRenderer {
                 touchscreen, keyboard, keyboardHidden, hardKeyboardHidden, navigation, navigationHidden,
                 fontScale, fontWeightAdjustment, grammaticalGender).joinToString("/")
         }
-        return digest("glassicon-192-v1", Build.FINGERPRINT, module.longVersionCode.toString(),
+        return digest("glassicon-192-v4", Build.FINGERPRINT, module.longVersionCode.toString(),
             module.lastUpdateTime.toString(), qualifiers, settings.mode.name)
     }
 

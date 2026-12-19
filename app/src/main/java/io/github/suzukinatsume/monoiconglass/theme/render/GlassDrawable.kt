@@ -4,48 +4,87 @@ import android.graphics.*
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 
-/** Uses only the installed APK. A missing monochrome layer is synthesized locally. */
-internal class GlassDrawable(private val mask: Bitmap, private val mode: GlassMode) : Drawable() {
-    private var opacity = 255
-    override fun setAlpha(alpha: Int) { opacity = alpha.coerceIn(0, 255); invalidateSelf() }
-    override fun setColorFilter(filter: ColorFilter?) = Unit
+internal class GlassDrawable(private val source: GlassMask, private val mode: GlassMode) : Drawable() {
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var cached: Bitmap? = null
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
+    override fun setColorFilter(filter: ColorFilter?) { paint.colorFilter = filter; invalidateSelf() }
     @Deprecated("Android drawable API")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 
     override fun draw(canvas: Canvas) {
         if (bounds.isEmpty) return
-        val plate = RectF(bounds)
-        val d = minOf(plate.width(), plate.height())
-        val half = d * .36f
-        val glyph = RectF(plate.centerX() - half, plate.centerY() - half,
-            plate.centerX() + half, plate.centerY() + half)
-        val layer = if (opacity < 255) canvas.saveLayerAlpha(plate, opacity) else -1
-        try {
-            GlassTile.draw(canvas, plate, d * .24f, mask, glyph, mode)
-        } finally {
-            if (layer >= 0) canvas.restoreToCount(layer)
-        }
+        val w = bounds.width()
+        val h = bounds.height()
+        val image = cached?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(
+            GlassTile.render(source, mode, w, h), w, h, Bitmap.Config.ARGB_8888
+        ).also { cached = it }
+        canvas.drawBitmap(image, null, bounds, paint)
     }
 
     companion object {
-        fun from(raw: Drawable, size: Int, mode: GlassMode): GlassDrawable? {
-            val adaptive = raw as? AdaptiveIconDrawable
+        fun initial(label: String, size: Int, mode: GlassMode): GlassDrawable {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = size * .64f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val text = label.trim().ifEmpty { "?" }
+            val first = text.substring(0, text.offsetByCodePoints(0, 1))
+            Canvas(bitmap).drawText(if (p.hasGlyph(first)) first else "?", size / 2f,
+                (size - p.ascent() - p.descent()) / 2f, p)
+            val pixels = IntArray(size * size)
+            bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+            bitmap.recycle()
+            val mask = GlassMask.analyze(pixels, size) ?: GlassMask.contained(IntArray(pixels.size) { -1 }, size)
+            return GlassDrawable(requireNotNull(mask), mode)
+        }
+
+        fun from(raw: Drawable, outputSize: Int, mode: GlassMode): GlassDrawable? {
+            val size = (outputSize * 2).coerceIn(32, 1024)
             val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(image)
-            val pixels = IntArray(size * size)
-            // Adaptive foreground layers include the extra launcher viewport inset.
-            for (layer in listOfNotNull(adaptive?.monochrome, adaptive?.foreground, raw)) {
+            fun read(layer: Drawable, inset: Int): IntArray {
+                val previous = layer.copyBounds()
                 image.eraseColor(Color.TRANSPARENT)
-                val inset = if (layer === raw) 0 else (size * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
-                layer.setBounds(-inset, -inset, size + inset, size + inset)
-                layer.draw(canvas)
-                image.getPixels(pixels, 0, size, 0, 0, size, size)
-                if (GlassMask.extract(pixels, size)) {
-                    image.setPixels(pixels, 0, size, 0, 0, size, size)
-                    return GlassDrawable(image, mode)
+                try {
+                    layer.setBounds(-inset, -inset, size + inset, size + inset)
+                    if (layer is android.graphics.drawable.BitmapDrawable) {
+                        val filtering = layer.paint.isFilterBitmap
+                        try {
+                            layer.paint.isFilterBitmap = true
+                            layer.draw(canvas)
+                        } finally {
+                            layer.paint.isFilterBitmap = filtering
+                        }
+                    } else layer.draw(canvas)
+                    return IntArray(size * size).also { image.getPixels(it, 0, size, 0, 0, size, size) }
+                } finally {
+                    layer.bounds = previous
                 }
             }
-            return null
+            try {
+                if (raw is AdaptiveIconDrawable) {
+                    val extra = (size * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
+                    val background = raw.background?.let { read(it, extra) }
+                    raw.foreground?.let {
+                        val foreground = read(it, extra)
+                        GlassMask.analyze(foreground, size, background)?.let { mask ->
+                            return GlassDrawable(mask, mode)
+                        }
+                    }
+                }
+                val pixels = read(raw, 0)
+                GlassMask.analyze(pixels, size)?.let { return GlassDrawable(it, mode) }
+                if (raw is AdaptiveIconDrawable) raw.monochrome?.let { mono ->
+                    GlassMask.analyze(read(mono, (size * .25f).toInt()), size)?.let { return GlassDrawable(it, mode) }
+                }
+                return GlassMask.contained(pixels, size)?.let { GlassDrawable(it, mode) }
+            } finally {
+                image.recycle()
+            }
         }
     }
 }

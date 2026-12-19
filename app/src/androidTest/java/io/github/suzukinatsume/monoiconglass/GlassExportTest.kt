@@ -24,13 +24,13 @@ class GlassExportTest {
         val file = File.createTempFile("glass", ".png", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
         try {
             for (mode in listOf(GlassMode.LIGHT, GlassMode.DARK)) {
-                val icon = GlassDrawable(mask, mode)
+                val icon = requireNotNull(GlassDrawable.from(android.graphics.drawable.BitmapDrawable(null as android.content.res.Resources?, mask), 128, mode))
                 for (width in listOf(128, 256)) {
                     icon.writeHyperOsPng(file, width, 128)
                     val result = requireNotNull(BitmapFactory.decodeFile(file.path))
                     assertEquals(0, Color.alpha(result.getPixel(0, 0)))
                     assertTrue(Color.alpha(result.getPixel(width / 2, 16)) in 1..220)
-                    assertTrue(Color.alpha(result.getPixel(width / 2, 64)) > 230)
+                    assertTrue(Color.alpha(result.getPixel(width / 2, 64)) > 200)
                 }
             }
         } finally {

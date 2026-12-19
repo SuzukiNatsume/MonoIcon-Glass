@@ -71,16 +71,17 @@ class ModuleSettingsActivity : Activity() {
             }
         }
         renderPreview()
-        label("玻璃外观", 19f).setTypeface(null, Typeface.BOLD)
-        val modes = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
+        label("图标外观", 19f).setTypeface(null, Typeface.BOLD)
+        val modes = RadioGroup(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(modes)
         GlassMode.entries.forEach { mode ->
             modes.addView(RadioButton(this).apply {
                 id = View.generateViewId()
                 text = when (mode) {
                     GlassMode.AUTO -> "自动"
-                    GlassMode.LIGHT -> "浅色"
-                    GlassMode.DARK -> "深色"
+                    GlassMode.COLOR_DARK -> "暗色"
+                    GlassMode.LIGHT -> "透明亮色"
+                    GlassMode.DARK -> "透明暗色"
                 }
                 isChecked = config.mode() == mode
                 setOnClickListener {
@@ -88,11 +89,11 @@ class ModuleSettingsActivity : Activity() {
                     renderPreview()
                     if (config.isEnabledFromUi()) sync.enqueue(this@ModuleSettingsActivity, sync.STYLE)
                 }
-            }, RadioGroup.LayoutParams(0, -2, 1f))
+            }, RadioGroup.LayoutParams(-1, dp(46)))
         }
-        label("自动模式跟随系统深浅色。仅替换桌面主题图标，卸载前请先恢复原主题。")
+        label("自动模式在透明亮色和透明暗色之间跟随系统切换。仅替换桌面主题图标，卸载前请先恢复原主题。")
         permission = action("授权读取应用列表") { InstalledAppsPermission.openSettings(this) }
-        val apply = action("应用或刷新玻璃图标") {
+        val apply = action("应用或刷新图标") {
             if (!InstalledAppsPermission.isGranted(this)) {
                 InstalledAppsPermission.openSettings(this)
                 return@action
@@ -115,7 +116,7 @@ class ModuleSettingsActivity : Activity() {
             combine(sync.status, sync.conflict, sync.canRecoverOriginal, connection) { value, conflict, backup, service ->
                 val report = ThemeSyncReport.parse(value)
                 val message = when (report.state) {
-                    "active" -> "玻璃图标已应用"
+                    "active" -> "图标已应用"
                     "inactive" -> "已停用，原主题可用"
                     "working" -> "正在同步主题…"
                     "waiting" -> "尚未应用"

@@ -20,12 +20,14 @@ internal object HyperOs4ThemeLargeIcons {
             val size = assets.maxOf { minOf(it.width, it.height) }
             val drawable = try {
                 HyperOs4ApkIcons(context, activity.applicationInfo, settings.value.configuration).use { resources ->
-                    settings.value.build(resources.drawable(activity), size.coerceAtMost(512))
+                    settings.value.build(resources.drawable(activity), size.coerceAtMost(512)) {
+                        activity.loadLabel(pm).toString()
+                    }
                 }
             } catch (failure: Exception) {
-                throw IOException("Could not load the large icon source for $pkg", failure)
+                android.util.Log.w("GlassIcon", "Using fallback artwork for $pkg", failure)
+                settings.value.build(null, size.coerceAtMost(512)) { pkg.substringAfterLast('.') }
             }
-            if (drawable == null) continue
             for ((sizePx, variants) in assets.groupBy { it.width to it.height }) {
                 if (!isCurrent()) return null
                 val (width, height) = sizePx

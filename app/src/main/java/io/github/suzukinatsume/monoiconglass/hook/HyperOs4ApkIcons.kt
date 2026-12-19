@@ -91,7 +91,15 @@ internal fun launcherActivities(pm: PackageManager, packageName: String? = null)
 
 /** An export uses one snapshot even if preferences or the wallpaper change midway. */
 internal class HyperOs4RenderSettings(val configuration: Configuration, val mode: GlassMode) {
-    fun build(raw: Drawable, size: Int) = GlassDrawable.from(raw, size, mode)
+    fun build(raw: Drawable?, size: Int, label: () -> String): GlassDrawable {
+        val icon = try {
+            raw?.let { GlassDrawable.from(it, size, mode) }
+        } catch (error: RuntimeException) {
+            android.util.Log.w("GlassIcon", "Cannot rasterize icon", error)
+            null
+        }
+        return icon ?: GlassDrawable.initial(label(), size, mode)
+    }
 
     companion object {
         fun current(context: Context): HyperOs4RenderSettings {
