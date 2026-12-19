@@ -116,22 +116,35 @@ internal object GlassTile {
                                         ((value + lift * value * (1f - value / 255f)) * gain).roundToInt()
                                     rgb(channel(base.r()), channel(base.g()), channel(base.b()))
                                 }
-                                !source.continuousTone && c.chroma() < 44 && c.y() < 115 -> mix(0xffffff, 0xc7c7ca, t * t)
+                                source.kind == ArtworkKind.DARK_INK && c.chroma() < 44 ->
+                                    mix(0xffffff, 0xc7c7ca, t * t)
+                                source.kind == ArtworkKind.SILHOUETTE && c.chroma() < 44 ->
+                                    mix(0xffffff, 0xd8dce1, t * t)
                                 else -> c
                             }
                             val highlight = if (source.continuousTone) .05f else .22f
                             pixel = over(pixel, mix(ink, 0xffffff, bevel * highlight), a)
                         } else {
                             val light = mode == GlassMode.LIGHT
-                            val luma = when {
-                                source.fullBleed -> .20f + .8f * c.y() / 255f
-                                source.coloredField -> ((c.y() - 130f) / 119f).coerceIn(.40f, 1f)
-                                source.darkField || source.continuousTone -> c.y() / 255f
-                                source.invertDark && c.chroma() < 45 -> 1f - c.y() / 255f
-                                !source.multicolor -> 1f
-                                else -> (c.y() * source.toneScale / 255f).coerceAtMost(1f)
+                            val luma = when (source.kind) {
+                                ArtworkKind.FULL_BLEED -> .20f + .8f * c.y() / 255f
+                                ArtworkKind.COLOR_BACKPLATE -> ((c.y() - 130f) / 119f).coerceIn(.40f, 1f)
+                                ArtworkKind.DARK_TILE, ArtworkKind.ILLUSTRATION -> c.y() / 255f
+                                ArtworkKind.DARK_INK -> if (c.chroma() < 45) 1f - c.y() / 255f else c.y() / 255f
+                                ArtworkKind.SILHOUETTE -> 1f
+                                ArtworkKind.MULTICOLOR -> if (source.hasWhiteDetail) {
+                                    // Separate the white core from colored enamel, independent of hue.
+                                    val saturation = c.chroma() / 255f
+                                    (c.y() / 255f) * (1f - .55f * saturation)
+                                } else (c.y() * source.toneScale / 255f).coerceAtMost(1f)
                             }
-                            val density = if (source.continuousTone) luma else .12f + .88f * luma
+                            // Preserve tonal ordering while raising the contrast floor of dark logos.
+                            val density = when {
+                                source.continuousTone -> luma
+                                source.hasWhiteDetail && source.kind == ArtworkKind.MULTICOLOR -> .29f + .71f * luma
+                                source.multicolor -> .25f + .75f * sqrt(luma)
+                                else -> .12f + .88f * luma
+                            }
                             val ink = if (light) mix(0xf9ffff, 0xe0eef6, t * t)
                                 else mix(0xceffff, 0xacebf4, t * t)
                             val opacity = if (light) .98f - .19f * t * t else .94f - .26f * t * t

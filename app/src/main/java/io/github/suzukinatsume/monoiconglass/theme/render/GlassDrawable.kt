@@ -70,18 +70,25 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                     val extra = (size * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
                     val background = raw.background?.let { read(it, extra) }
                     raw.foreground?.let {
-                        val foreground = read(it, extra)
+                        val expanded = read(it, extra)
+                        val edgeHits = (0 until size).count { x ->
+                            expanded[x] ushr 24 > 96 || expanded[expanded.lastIndex - x] ushr 24 > 96 ||
+                                expanded[x * size] ushr 24 > 96 || expanded[x * size + size - 1] ushr 24 > 96
+                        }
+                        val foreground = if (edgeHits > size / 20 &&
+                            expanded.count { c -> c ushr 24 > 32 } < expanded.size * .85)
+                            read(it, 0) else expanded
                         GlassMask.analyze(foreground, size, background)?.let { mask ->
-                            return GlassDrawable(mask, mode)
+                            return GlassDrawable(mask.framed(mode), mode)
                         }
                     }
                 }
                 val pixels = read(raw, 0)
-                GlassMask.analyze(pixels, size)?.let { return GlassDrawable(it, mode) }
+                GlassMask.analyze(pixels, size)?.let { return GlassDrawable(it.framed(mode), mode) }
                 if (raw is AdaptiveIconDrawable) raw.monochrome?.let { mono ->
-                    GlassMask.analyze(read(mono, (size * .25f).toInt()), size)?.let { return GlassDrawable(it, mode) }
+                    GlassMask.analyze(read(mono, (size * .25f).toInt()), size)?.let { return GlassDrawable(it.framed(mode), mode) }
                 }
-                return GlassMask.contained(pixels, size)?.let { GlassDrawable(it, mode) }
+                return GlassMask.contained(pixels, size)?.let { GlassDrawable(it.framed(mode), mode) }
             } finally {
                 image.recycle()
             }

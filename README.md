@@ -20,3 +20,9 @@ GlassIcon 是基于 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 的 Hyp
 使用 Android SDK 37.2。运行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest`。连接测试设备后运行 `bash gradlew :app:connectedDebugAndroidTest` 检查 PNG 透明度。无发布签名配置时 Release APK 未签名。
 
 基于上游 GPL-3.0-or-later 代码，见 [许可全文](LICENSE) 和 [历史第三方声明](docs/THIRD_PARTY_NOTICES.md)。
+
+### 自动识别图案
+
+外观设置和图案分类彼此独立。渲染器根据原图的透明度、边缘覆盖率、亮度分布和色彩变化，选取满版图、已有暗底、连续色调插画、彩色底板、深色线条、多色标志或单色剪影的处理方式。包名只用于查找资源和管理缓存。信息不足时分类可能有误，特别是把多层图形压平为单张位图的应用。
+
+单元测试覆盖不同尺寸、色相、轮廓和透明度的合成图案。真机 PNG 测试通过 `bash gradlew :app:connectedDebugAndroidTest` 运行。

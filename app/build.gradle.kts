@@ -28,8 +28,8 @@ android {
         applicationId = "io.github.suzukinatsume.monoiconglass"
         minSdk = 35
         targetSdk = 36
-        versionCode = 11
-        versionName = "2.9.0"
+        versionCode = 12
+        versionName = "2.9.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -78,4 +78,5 @@ dependencies {
     implementation(libs.libxposed.service)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }

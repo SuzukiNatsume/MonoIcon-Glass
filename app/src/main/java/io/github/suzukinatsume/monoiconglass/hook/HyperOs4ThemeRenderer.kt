@@ -123,7 +123,7 @@ internal object HyperOs4ThemeRenderer {
                 touchscreen, keyboard, keyboardHidden, hardKeyboardHidden, navigation, navigationHidden,
                 fontScale, fontWeightAdjustment, grammaticalGender).joinToString("/")
         }
-        return digest("glassicon-192-v4", Build.FINGERPRINT, module.longVersionCode.toString(),
+        return digest("glassicon-192-v9", Build.FINGERPRINT, module.longVersionCode.toString(),
             module.lastUpdateTime.toString(), qualifiers, settings.mode.name)
     }
 
