@@ -1,8 +1,5 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
-import io.github.suzukinatsume.monoiconglass.config.EffectiveIconStyle
-import io.github.suzukinatsume.monoiconglass.config.IconSource
-import io.github.suzukinatsume.monoiconglass.config.IconSourceChain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
@@ -22,15 +19,13 @@ class HyperOs4ThemeRenderTest {
     private val white = Base64.getDecoder().decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==")
 
-    @Test fun packageCacheChangesWithStylePaletteAndBaseOrSplitUpdates() {
-        val style = EffectiveIconStyle(IconSourceChain.DEFAULT, 50, 10, 100)
-        fun stamp(environment: String = "light", appearance: EffectiveIconStyle = style, version: Long = 1L,
+    @Test fun packageCacheChangesWithGlassAndBaseOrSplitUpdates() {
+        fun stamp(environment: String = "light", version: Long = 1L,
                   updated: Long = 100L, base: String = "/base.apk", splits: Array<String>? = null) =
-            HyperOs4ThemeRenderer.apkStamp(environment, appearance, version, updated, base, splits)
+            HyperOs4ThemeRenderer.apkStamp(environment, version, updated, base, splits)
         val initial = stamp()
         assertEquals(initial, stamp(splits = emptyArray()))
-        assertNotEquals(initial, stamp("other-wallpaper"))
-        assertNotEquals(initial, stamp(appearance = style.copy(sourceChain = IconSourceChain(enabled = setOf(IconSource.GENERATED)))))
+        assertNotEquals(initial, stamp("dark"))
         assertNotEquals(initial, stamp(updated = 101L))
         assertNotEquals(initial, stamp(version = 2L))
         assertNotEquals(initial, stamp(base = "/reinstalled/base.apk"))

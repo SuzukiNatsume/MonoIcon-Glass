@@ -4,13 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
-import io.github.suzukinatsume.monoiconglass.config.EffectiveIconStyle
-import io.github.suzukinatsume.monoiconglass.config.IconSource
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeIconZip
-import io.github.suzukinatsume.monoiconglass.theme.mask.MaskStrategy
-import io.github.suzukinatsume.monoiconglass.theme.mask.PackageIconEligibility
-import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -21,12 +16,12 @@ import java.util.HexFormat
 
 internal object HyperOs4ThemeRenderer {
     private const val SIZE = 192
-    private const val TAG = "MonoIcon.ThemeArchive"
+    private const val TAG = "GlassIcon.ThemeArchive"
 
-    /** Changes affecting any installed icon, including per-app overrides. */
+    /** Changes affecting any installed icon, including glass mode. */
     fun signature(context: Context): String {
         val settings = HyperOs4RenderSettings.current(context)
-        return digest(environment(context, settings), settings.style.signature())
+        return environment(context, settings)
     }
 
     /**
@@ -37,7 +32,6 @@ internal object HyperOs4ThemeRenderer {
     @Synchronized
     fun render(
         context: Context, directory: File, packages: Set<String>?,
-        perfectPackages: Set<String> = PerfectIcons.cachedPackages(context),
         isCurrent: () -> Boolean = { true },
     ): Map<String, Map<String, File>>? {
         if (!isCurrent()) return null
@@ -64,23 +58,18 @@ internal object HyperOs4ThemeRenderer {
             }
             val app = activities.first().applicationInfo
             val apk = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
-            val appearance = settings.appearance(pkg)
-            val usesPerfectIcons = IconSource.PERFECT_ICONS in appearance.sourceChain.enabled &&
-                PerfectIcons.isSupported(context, pkg)
-            val perfectRevision = PerfectIcons.UPSTREAM_COMMIT.takeIf { usesPerfectIcons && pkg in perfectPackages }.orEmpty()
-            val stamp = apkStamp(environment, appearance, apk.longVersionCode,
+            val stamp = apkStamp(environment, apk.longVersionCode,
                 apk.lastUpdateTime, app.publicSourceDir, app.splitPublicSourceDirs)
             val main = pm.getLaunchIntentForPackage(pkg)?.component?.className
             val icons = lazy { HyperOs4ApkIcons(context, app, settings.configuration) }
             val byActivity = linkedMapOf<String, File>()
             val keep = mutableSetOf<String>()
             fun renderPng(
-                identity: String, key: String, packageDefault: Boolean, perfectOnly: Boolean = false,
+                identity: String, key: String,
                 recover: () -> Drawable? = { null },
                 load: () -> Drawable,
             ): File? {
-                val retryPerfect = packageDefault && usesPerfectIcons && perfectRevision.isEmpty()
-                return cache.png(pkg, key, force = packages != null || retryPerfect) { file ->
+                return cache.png(pkg, key, force = packages != null) { file ->
                     val raw = try {
                         load()
                     } catch (failure: Exception) {
@@ -89,10 +78,9 @@ internal object HyperOs4ThemeRenderer {
                         logw(TAG, "$reason: ${failure.message ?: failure.javaClass.simpleName}")
                         runCatching(recover).getOrNull()
                     }
-                    val themed = settings.build(context, raw, identity, packageDefault, SIZE)
-                    if (perfectOnly && themed?.source != MaskStrategy.SOURCE_PERFECT_ICONS) return@png false
-                    val drawable = themed?.drawable ?: raw ?: return@png false
                     try {
+                        val source = raw ?: return@png false
+                        val drawable = runCatching { settings.build(source, SIZE) }.getOrNull() ?: return@png false
                         drawable.writeHyperOsPng(file, SIZE, SIZE)
                     } catch (failure: Exception) {
                         throw IOException("Could not write the PNG for $identity", failure)
@@ -100,22 +88,12 @@ internal object HyperOs4ThemeRenderer {
                     true
                 }?.also { keep += key }
             }
-            val primary = activities.firstOrNull { it.name == main } ?: activities.first()
-            val packageIcon: File?
             try {
-                // An explicit launcher activity can have different artwork from the application.
-                // Keep its usual package fallback until Perfect Icons actually resolves.
-                packageIcon = if (usesPerfectIcons && !PackageIconEligibility.usesApplicationIcon(primary)) {
-                    val key = digest(pkg, "package", stamp, perfectRevision, app.icon.toString(), app.theme.toString())
-                    renderPng(pkg, key, packageDefault = true, perfectOnly = true) { icons.value.applicationDrawable() }
-                } else null
                 for (activity in activities) {
                     if (!isCurrent()) return null
                     val cls = activity.name
-                    val packageDefault = PackageIconEligibility.usesApplicationIcon(activity)
-                    val revision = if (packageDefault) perfectRevision else ""
-                    val key = digest(pkg, cls, stamp, revision, activity.iconResource.toString(), activity.themeResource.toString())
-                    val png = renderPng("$pkg/$cls", key, packageDefault,
+                    val key = digest(pkg, cls, stamp, activity.iconResource.toString(), activity.themeResource.toString())
+                    val png = renderPng("$pkg/$cls", key,
                         recover = { pm.getDrawable(pkg, activity.iconResource, app) }) { icons.value.drawable(activity) }
                         ?: continue
                     byActivity[cls] = png
@@ -123,7 +101,7 @@ internal object HyperOs4ThemeRenderer {
             } finally {
                 if (icons.isInitialized()) icons.value.close()
             }
-            output[pkg] = ThemeIconEntries.entries(pkg, main, byActivity, packageIcon)
+            output[pkg] = ThemeIconEntries.entries(pkg, main, byActivity)
             cache.retain(pkg, keep)
         }
         if (packages == null && output.values.all { it.isEmpty() }) {
@@ -144,18 +122,13 @@ internal object HyperOs4ThemeRenderer {
                 touchscreen, keyboard, keyboardHidden, hardKeyboardHidden, navigation, navigationHidden,
                 fontScale, fontWeightAdjustment, grammaticalGender).joinToString("/")
         }
-        return digest("monoicon-theme-192-v1", Build.FINGERPRINT, module.longVersionCode.toString(),
-            module.lastUpdateTime.toString(), qualifiers, settings.style.theme, settings.style.engine,
-            settings.style.variant, settings.style.glass.name, settings.foreground.toString(), settings.background.toString())
+        return digest("glassicon-192-v1", Build.FINGERPRINT, module.longVersionCode.toString(),
+            module.lastUpdateTime.toString(), qualifiers, settings.mode.name)
     }
 
-    internal fun apkStamp(environment: String, appearance: EffectiveIconStyle, version: Long, updated: Long,
+    internal fun apkStamp(environment: String, version: Long, updated: Long,
                           base: String, splits: Array<String>?): String =
-        digest(environment, appearance.sourceChain.encode(), appearance.roundnessPercent.toString(),
-            appearance.sizePercent.toString(), appearance.borderPercent.toString(),
-            appearance.generatedArtworkRoundnessPercent.toString(),
-            appearance.generatedArtworkFollowIconRoundness.toString(),
-            version.toString(), updated.toString(), base, *splits.orEmpty())
+        digest(environment, version.toString(), updated.toString(), base, *splits.orEmpty())
 
     private fun digest(vararg parts: String): String {
         val bytes = parts.joinToString("") { "${it.length}:$it" }.toByteArray(Charsets.UTF_8)

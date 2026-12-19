@@ -12,7 +12,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /** A patch contains complete replacements for the listed packages. Only exact indexed names
- * belong to MonoIcon. In particular, com.example.pro never belongs to com.example. */
+ * belong to GlassIcon. In particular, com.example.pro never belongs to com.example. */
 internal object ThemeIconZip {
     private const val INDEX = "META-INF/monoicon-theme-v1.tsv"
     private const val SHADOW = "META-INF/monoicon-theme-alternates/"
@@ -143,7 +143,7 @@ internal object ThemeIconZip {
         }
 
     private fun validateBase(zip: ZipFile) {
-        require(zip.getEntry(INDEX) == null) { "Original theme already has MonoIcon metadata" }
+        require(zip.getEntry(INDEX) == null) { "Original theme already has GlassIcon metadata" }
         require(zip.size() <= MAX_FILES) { "Original theme archive contains too many files" }
         val names = HashSet<String>()
         var expanded = 0L
@@ -152,7 +152,7 @@ internal object ThemeIconZip {
             require(name.isNotEmpty() && name.length <= 1024 && names.add(name)) {
                 "Original theme archive contains a duplicate or invalid file name"
             }
-            require(!name.startsWith(SHADOW)) { "Original theme contains reserved MonoIcon resources" }
+            require(!name.startsWith(SHADOW)) { "Original theme contains reserved GlassIcon resources" }
             require(!name.startsWith('/') && '\\' !in name && name.none { it.code < 32 } &&
                 name.removeSuffix("/").split('/').none { it == ".." || it == "." || it.isEmpty() }) {
                 "Original theme archive contains an invalid file path"
@@ -175,16 +175,16 @@ internal object ThemeIconZip {
                 append(resource.pkg).append('\t').append(resource.name).append('\t').append(hash).append('\n')
             }
         }.toByteArray()
-        require(text.size <= MAX_INDEX) { "MonoIcon theme metadata exceeds the size limit" }
+        require(text.size <= MAX_INDEX) { "GlassIcon theme metadata exceeds the size limit" }
         zip.putNextEntry(ZipEntry(INDEX))
         zip.write(text)
         zip.closeEntry()
     }
 
     private fun readIndex(zip: ZipFile): Index {
-        require(zip.size() <= 2 * MAX_FILES + 2) { "MonoIcon theme archive contains too many files" }
-        val index = requireNotNull(zip.getEntry(INDEX)) { "Missing MonoIcon theme metadata" }
-        require(index.size in 0..MAX_INDEX) { "MonoIcon theme metadata has an invalid size" }
+        require(zip.size() <= 2 * MAX_FILES + 2) { "GlassIcon theme archive contains too many files" }
+        val index = requireNotNull(zip.getEntry(INDEX)) { "Missing GlassIcon theme metadata" }
+        require(index.size in 0..MAX_INDEX) { "GlassIcon theme metadata has an invalid size" }
         val packages = HashSet<String>()
         val entries = LinkedHashMap<Resource, String>()
         val body = java.io.ByteArrayOutputStream()
@@ -194,21 +194,21 @@ internal object ThemeIconZip {
             val pkg = fields.first()
             validatePackage(pkg)
             if (fields.size == 1) {
-                require(packages.add(pkg)) { "MonoIcon theme metadata contains a duplicate package" }
+                require(packages.add(pkg)) { "GlassIcon theme metadata contains a duplicate package" }
             } else {
                 require(fields.size == 3 && pkg in packages && digestPattern.matches(fields[2])) {
-                    "MonoIcon theme metadata contains an invalid icon entry"
+                    "GlassIcon theme metadata contains an invalid icon entry"
                 }
                 val name = fields[1]
                 validateName(pkg, name)
                 require(entries.size < MAX_FILES && entries.put(Resource(pkg, name), fields[2]) == null) {
-                    "MonoIcon theme metadata contains too many or duplicate icon entries"
+                    "GlassIcon theme metadata contains too many or duplicate icon entries"
                 }
             }
         }
         for (name in storageNames(entries.keys).values) {
             require(zip.getEntry(name)?.size in pngHeader.size.toLong()..MAX_PNG) {
-                "MonoIcon theme archive contains a missing or invalid icon file"
+                "GlassIcon theme archive contains a missing or invalid icon file"
             }
         }
         return Index(packages, entries)
@@ -219,7 +219,7 @@ internal object ThemeIconZip {
     }
 
     private fun validateName(pkg: String, name: String) {
-        require(isValidIconPath(pkg, name)) { "Invalid icon path in MonoIcon theme archive for $pkg" }
+        require(isValidIconPath(pkg, name)) { "Invalid icon path in GlassIcon theme archive for $pkg" }
     }
 
     fun isValidIconPath(pkg: String, name: String): Boolean {

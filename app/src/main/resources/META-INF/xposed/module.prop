@@ -1,8 +1,8 @@
-name=MonoIcon Glass
-version=2.7.0
-versionCode=9
-author=Jerrey
-description=Convert HyperOS app icons to monochrome Material You themed icons
+name=GlassIcon
+version=2.8.0
+versionCode=10
+author=SuzukiNatsume, Jerrey
+description=HyperOS 4 glass theme icons
 minApiVersion=102
 targetApiVersion=102
 staticScope=false

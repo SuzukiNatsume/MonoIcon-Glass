@@ -1,123 +1,147 @@
 package io.github.suzukinatsume.monoiconglass
 
-import android.content.Context
+import android.app.Activity
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.core.content.edit
-import io.github.suzukinatsume.monoiconglass.hook.HyperOs4ThemeSync
-import io.github.suzukinatsume.monoiconglass.hook.HyperOs4Environment
+import android.view.Gravity
+import android.view.View
+import android.widget.*
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
-import io.github.suzukinatsume.monoiconglass.logging.logi
-import io.github.suzukinatsume.monoiconglass.theme.color.dynamic.PixelMonetColorEngine
-import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
-import io.github.suzukinatsume.monoiconglass.ui.MonoIconApp
+import io.github.suzukinatsume.monoiconglass.hook.*
+import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
+import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import io.github.suzukinatsume.monoiconglass.ui.settings.InstalledAppsPermission
-import io.github.suzukinatsume.monoiconglass.ui.wrapLocale
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.combine
 
-/**
- * Single-activity entry point for the MonoIcon configuration UI.
- *
- * This activity opens from the launcher alias and from LSPosed. The actual icon processing
- * runs in the HyperOS Launcher / SystemUI processes via LSPosed hooks
- * ([io.github.suzukinatsume.monoiconglass.hook.IconThemeHook]).
- *
- * When the module APK is loaded by LSPosed, the hook class
- * is instantiated in those processes independently of this activity.
- */
-class ModuleSettingsActivity : ComponentActivity() {
-    private val wallpaperPreviewOwner = Any()
-    private var installedAppsGranted by mutableStateOf(false)
-    private val installedAppsRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        installedAppsGranted = InstalledAppsPermission.isGranted(this)
-    }
+class ModuleSettingsActivity : Activity() {
+    private val ui = MainScope()
+    private val supported by lazy { HyperOs4Environment.isSupported(this) }
+    private val sync = HyperOs4ThemeSync
+    private val config = ConfigManager
+    private lateinit var permission: Button
+    private lateinit var restore: Button
+    private val connection get() = (application as GlassIconApplication).service
+    private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
 
-    /**
-     * Applies the UI language before the activity is created, so both our own
-     * string tables and framework-provided strings (toasts, dialogs) match the
-     * selection made in 模块设置 → 语言.
-     */
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(wrapLocale(newBase, ConfigManager.languageFromPrefs(newBase)))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        logi(TAG, "ModuleSettingsActivity onCreate (recreated=${savedInstanceState != null})")
-        // Phase 4.1: bind the module-process SharedPreferences so the UI
-        // switch writes the same file the launcher hook process reads.
-        ConfigManager.init(applicationContext)
-        // The settings theme derives its seed from this engine, and the engine
-        // returns its hard-coded fallback until it has a Context. It is initialised
-        // by the launcher-side hooks, which never run in this process, so without
-        // this call the UI palette is always the fallback blue and never the
-        // wallpaper's colour.
-        PixelMonetColorEngine.init(applicationContext)
-        // Request the wallpaper surface behind the settings window so live wallpapers stay capturable.
-        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-        enableEdgeToEdge()
-        installedAppsGranted = InstalledAppsPermission.isGranted(this)
-        setContent {
-            MonoIconApp(
-                canCustomizeAppIcons = installedAppsGranted,
-                onRequestInstalledAppsPermission = ::requestInstalledAppsPermission,
-            )
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(48), dp(24), dp(48))
+        }
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(0xfff2f5fa.toInt())
+            addView(body)
+        })
+        fun label(value: String, size: Float = 15f) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(0xff24354d.toInt())
+            setPadding(0, dp(10), 0, dp(10))
+            body.addView(this)
+        }
+        fun action(title: String, block: () -> Unit) = Button(this).apply {
+            text = title
+            isAllCaps = false
+            setOnClickListener { block() }
+            body.addView(this, -1, -2)
+        }
+        label("GlassIcon", 32f).setTypeface(null, Typeface.BOLD)
+        val status = label("")
+        val preview = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xff164a68.toInt(), 0xff62a3bd.toInt(), 0xffbaa4dc.toInt())).apply {
+                cornerRadius = dp(22).toFloat()
+            }
+            body.addView(this, -1, dp(130))
+        }
+        fun renderPreview() {
+            preview.removeAllViews()
+            val mode = config.mode().resolve(resources.configuration.isNightModeActive)
+            for (id in listOf(android.R.drawable.ic_menu_camera, android.R.drawable.ic_menu_search,
+                    android.R.drawable.ic_menu_compass)) {
+                val source = getDrawable(id) ?: continue
+                preview.addView(ImageView(this).apply {
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    setImageDrawable(GlassDrawable.from(source, 192, mode))
+                }, dp(82), dp(82))
+            }
+        }
+        renderPreview()
+        label("玻璃外观", 19f).setTypeface(null, Typeface.BOLD)
+        val modes = RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
+        body.addView(modes)
+        GlassMode.entries.forEach { mode ->
+            modes.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = when (mode) {
+                    GlassMode.AUTO -> "自动"
+                    GlassMode.LIGHT -> "浅色"
+                    GlassMode.DARK -> "深色"
+                }
+                isChecked = config.mode() == mode
+                setOnClickListener {
+                    config.setMode(mode)
+                    renderPreview()
+                    if (config.isEnabledFromUi()) sync.enqueue(this@ModuleSettingsActivity, sync.STYLE)
+                }
+            }, RadioGroup.LayoutParams(0, -2, 1f))
+        }
+        label("自动模式跟随系统深浅色。仅替换桌面主题图标，卸载前请先恢复原主题。")
+        permission = action("授权读取应用列表") { InstalledAppsPermission.openSettings(this) }
+        val apply = action("应用或刷新玻璃图标") {
+            if (!InstalledAppsPermission.isGranted(this)) {
+                InstalledAppsPermission.openSettings(this)
+                return@action
+            }
+            config.setEnabled(true)
+            sync.markForReconcile(this)
+            sync.requestIconRefresh(this)
+        }
+        restore = action("停用并恢复原主题图标") {
+            config.setEnabled(false)
+            sync.enqueue(this, sync.MODULE_SWITCH)
+        }
+        val adopt = action("在当前主题上重新应用") {
+            config.setEnabled(true)
+            sync.acceptCurrentTheme(this)
+        }
+        val recover = action("从备份恢复原主题") { sync.recoverOriginal(this) }
+        label("需要 HyperOS 4 主用户、Root 授权及 LSPosed 的系统框架和系统界面作用域。", 13f)
+        ui.launch {
+            combine(sync.status, sync.conflict, sync.canRecoverOriginal, connection) { value, conflict, backup, service ->
+                val report = ThemeSyncReport.parse(value)
+                val message = when (report.state) {
+                    "active" -> "玻璃图标已应用"
+                    "inactive" -> "已停用，原主题可用"
+                    "working" -> "正在同步主题…"
+                    "waiting" -> "尚未应用"
+                    "conflict", "rejected" -> "系统主题发生变化，同步已暂停"
+                    else -> "同步未完成"
+                }
+                status.text = when {
+                    !supported -> "当前系统或用户不支持 HyperOS 4 主题同步"
+                    else -> listOf(if (service == null) "LSPosed 未连接" else "LSPosed 已连接",
+                        message, report.cause).filter { it.isNotBlank() }.joinToString("\n")
+                }
+                apply.isEnabled = supported && !conflict && service != null
+                restore.isEnabled = supported
+                adopt.visibility = if (conflict && service != null) View.VISIBLE else View.GONE
+                recover.visibility = if (backup) View.VISIBLE else View.GONE
+            }.collect {}
         }
     }
 
     override fun onResume() {
         super.onResume()
-        installedAppsGranted = InstalledAppsPermission.isGranted(this)
-        WallpaperSourceRepository.setPreviewActive(wallpaperPreviewOwner, active = true)
-        if (HyperOs4Environment.isSupported(this) &&
-            (ConfigManager.xposedService() != null || !ConfigManager.isEnabledFromUi())) {
-            HyperOs4ThemeSync.enqueue(this, if (HyperOs4ThemeSync.needsReconcile(this))
-                HyperOs4ThemeSync.SCAN else HyperOs4ThemeSync.LARGE)
-        }
-        io.github.suzukinatsume.monoiconglass.safety.LauncherSafety.refresh(applicationContext)
-    }
-
-    override fun onPostResume() {
-        super.onPostResume()
-        val preferences = getSharedPreferences(PERMISSION_PREFS, MODE_PRIVATE)
-        if (preferences.getBoolean(INSTALLED_APPS_REQUEST_HANDLED, false) ||
-            !InstalledAppsPermission.requiresRuntimeGrant(this)) return
-        preferences.edit { putBoolean(INSTALLED_APPS_REQUEST_HANDLED, true) }
-        if (!installedAppsGranted) installedAppsRequest.launch(InstalledAppsPermission.NAME)
-    }
-
-    private fun requestInstalledAppsPermission() {
-        if (shouldShowRequestPermissionRationale(InstalledAppsPermission.NAME)) {
-            installedAppsRequest.launch(InstalledAppsPermission.NAME)
-        } else {
-            InstalledAppsPermission.openSettings(this)
-        }
-    }
-
-    override fun onStop() {
-        WallpaperSourceRepository.setPreviewActive(wallpaperPreviewOwner, active = false)
-        super.onStop()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) WallpaperSourceRepository.onPreviewFocus()
+        permission.visibility = if (InstalledAppsPermission.isGranted(this)) View.GONE else View.VISIBLE
     }
 
     override fun onDestroy() {
-        logi(TAG, "ModuleSettingsActivity onDestroy (finishing=$isFinishing)")
+        ui.cancel()
         super.onDestroy()
-    }
-
-    private companion object {
-        const val TAG = "MonoIcon.App"
-        const val PERMISSION_PREFS = "permission_requests"
-        const val INSTALLED_APPS_REQUEST_HANDLED = "installedAppsRequestHandled"
     }
 }

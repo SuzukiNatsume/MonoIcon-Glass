@@ -20,7 +20,7 @@ internal object ThemeArchiveObserver {
 
     fun start(api: XposedInterface, classLoader: ClassLoader) {
         if (!HyperOs4Environment.isVersion4()) return
-        val thread = HandlerThread("MonoIcon-ThemeEvents", android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        val thread = HandlerThread("GlassIcon-ThemeEvents", android.os.Process.THREAD_PRIORITY_BACKGROUND)
         thread.start()
         val handler = Handler(thread.looper)
         fun wake(reason: String, validationResult: String? = null) {
@@ -29,7 +29,7 @@ internal object ThemeArchiveObserver {
                 val instance = activityThread.getMethod("currentActivityThread").invoke(null)
                 val system = activityThread.getMethod("getSystemContext").invoke(instance) as Context
                 HyperOs4SystemEvents.wake(system, reason, validationResult = validationResult)
-            }.onFailure { logw("MonoIcon.Theme", "Theme observer delivery failed: ${it.message}") }
+            }.onFailure { logw("GlassIcon.Theme", "Theme observer delivery failed: ${it.message}") }
         }
         val checkArchive = Runnable {
             val rejection = lastRejection?.takeIf {
@@ -68,13 +68,13 @@ internal object ThemeArchiveObserver {
                     result
                 }
             }
-        }.onFailure { logw("MonoIcon.Theme", "Vendor validation reporting unavailable: ${it.message}") }
+        }.onFailure { logw("GlassIcon.Theme", "Vendor validation reporting unavailable: ${it.message}") }
         handler.post {
             runCatching {
                 if (subscription != null) return@runCatching
                 subscription = ThemeDirectorySubscription(directory, handler, ::changed, ::largeChanged)
                     .also(ThemeDirectorySubscription::start)
-            }.onFailure { logw("MonoIcon.Theme", "Theme observer unavailable: ${it.message}") }
+            }.onFailure { logw("GlassIcon.Theme", "Theme observer unavailable: ${it.message}") }
         }
     }
 }

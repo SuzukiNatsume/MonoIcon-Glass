@@ -20,17 +20,18 @@ internal object HyperOs4ThemeLargeIcons {
             val size = assets.maxOf { minOf(it.width, it.height) }
             val drawable = try {
                 HyperOs4ApkIcons(context, activity.applicationInfo, settings.value.configuration).use { resources ->
-                    settings.value.drawable(context, resources, activity, size)
+                    settings.value.build(resources.drawable(activity), size.coerceAtMost(512))
                 }
             } catch (failure: Exception) {
                 throw IOException("Could not load the large icon source for $pkg", failure)
-            } ?: continue
+            }
+            if (drawable == null) continue
             for ((sizePx, variants) in assets.groupBy { it.width to it.height }) {
                 if (!isCurrent()) return null
                 val (width, height) = sizePx
                 val image = File(work, "$pkg-$width-$height.png")
                 try {
-                    drawable.forLargeIcon(width, height).writeHyperOsPng(image, width, height)
+                    drawable.writeHyperOsPng(image, width, height)
                 } catch (failure: Exception) {
                     throw IOException("Could not write the ${width}×$height large icon for $pkg", failure)
                 }

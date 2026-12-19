@@ -53,8 +53,8 @@ class HyperOs4ThemeJob : JobService() {
     }
 
     companion object {
-        private const val TAG = "MonoIcon.Theme"
+        private const val TAG = "GlassIcon.Theme"
         private const val MAX_DELIVERIES = 3
-        private val executor = Executors.newSingleThreadExecutor { Thread(it, "MonoIcon-ThemeArchive") }
+        private val executor = Executors.newSingleThreadExecutor { Thread(it, "GlassIcon-ThemeArchive") }
     }
 }

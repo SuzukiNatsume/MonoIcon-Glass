@@ -1,3 +1,5 @@
+> 下文保留上游 MonoIcon 的历史署名。GlassIcon 已移除上游图标包、取色引擎和设置界面，以下清单不代表本版 APK 的依赖。
+
 # 许可证与第三方声明（Licences and third-party notices）
 
 MonoIcon 采用 **GNU GPL 第 3 版或任何后续版本（GPL-3.0-or-later）**。第三方代码与素材保留各自的许可证和署名。分发组合构建时须遵守 GPL-3.0-or-later，包括提供对应源代码。 [项目许可声明](LICENSE) [许可证全文](../LICENSE)

@@ -3,20 +3,18 @@ package io.github.suzukinatsume.monoiconglass.theme.render
 import android.graphics.*
 
 /** Static glass for theme PNGs. No wallpaper pixels are baked into the tile. */
-internal enum class GlassMode { OFF, AUTO, LIGHT, DARK, TINTED;
+internal enum class GlassMode { AUTO, LIGHT, DARK;
     fun resolve(night: Boolean) = if (this == AUTO) (if (night) DARK else LIGHT) else this
 }
 
 internal object GlassTile {
     fun draw(c: Canvas, bounds: RectF, radius: Float, mask: Bitmap, glyph: RectF,
-             mode: GlassMode, tint: Int, tonal: Boolean) {
+             mode: GlassMode) {
         val d = minOf(bounds.width(), bounds.height())
         val dark = mode == GlassMode.DARK
-        val darkInk = mode == GlassMode.LIGHT ||
-            (mode == GlassMode.TINTED && Color.luminance(tint) > .45f)
+        val darkInk = mode == GlassMode.LIGHT
         val ink = if (darkInk) 0xee223046.toInt() else 0xf5ffffff.toInt()
         val base = when (mode) {
-            GlassMode.TINTED -> tint
             GlassMode.DARK -> 0xff101522.toInt()
             else -> Color.WHITE
         }
@@ -42,9 +40,7 @@ internal object GlassTile {
             // Isolate SRC_ATOP so the gradient only lights the symbol.
             val layer = c.saveLayer(bounds, null)
             try {
-                p.colorFilter = if (tonal) ColorMatrixColorFilter(
-                    GeneratedTonePalette.colorMatrix(ink, if (darkInk) Color.WHITE else 0xff303745.toInt()))
-                    else BlendModeColorFilter(ink, BlendMode.SRC_IN)
+                p.colorFilter = BlendModeColorFilter(ink, BlendMode.SRC_IN)
                 c.drawBitmap(mask, null, glyph, p)
                 p.colorFilter = null
                 p.blendMode = BlendMode.SRC_ATOP

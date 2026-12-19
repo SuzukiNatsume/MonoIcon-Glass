@@ -1,16 +1,10 @@
-# MonoIcon — LSPosed Module Keep Rules (API 101)
+# GlassIcon — LSPosed Module Keep Rules (API 101)
 
 # Entry point (referenced in META-INF/xposed/java_init.list)
 -keep class io.github.suzukinatsume.monoiconglass.hook.IconThemeHook {
     public <init>();
     *;
 }
-
-# Hook utilities
--keep class io.github.suzukinatsume.monoiconglass.hook.HookStats { *; }
-
-# Logging
--keep class io.github.suzukinatsume.monoiconglass.logging.** { *; }
 
 # libxposed API (provided at runtime)
 -dontwarn io.github.libxposed.**
@@ -19,3 +13,5 @@
 # General
 -keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
+
+-keep class io.github.suzukinatsume.monoiconglass.theme.archive.RootThemeArchive { *; }
