@@ -2,6 +2,6 @@
 #include <jni.h>
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_jerrey_monoicon_safety_LauncherSafetyNative_nativeBegin(JNIEnv*, jobject) {
+Java_io_github_suzukinatsume_monoiconglass_safety_LauncherSafetyNative_nativeBegin(JNIEnv*, jobject) {
     return monoicon::safety::Begin() ? JNI_TRUE : JNI_FALSE;
 }

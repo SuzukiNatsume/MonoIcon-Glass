@@ -6,7 +6,7 @@
 
 玻璃底板、边缘反光和前景投影烘焙到带 Alpha 的 PNG。支持普通图标和上游支持的静态大图标。实际透明度取决于桌面合成方式，无实时壁纸模糊或折射。无法提取蒙版的图标沿用上游回退逻辑。
 
-沿用上游包名 `com.jerrey.monoicon`，无法并装。更换签名版本前，先在原模块关闭「启用模块」并确认主题已恢复，再卸载原版。构建使用 `bash gradlew :app:assembleDebug`。
+独立包名 `io.github.suzukinatsume.monoiconglass`，已移除上游更新检查。可与原版并装，但两者共用系统主题资源，请先关闭原模块并确认恢复，再启用本版。构建使用 `bash gradlew :app:assembleDebug`。
 
 ## 上游说明
 

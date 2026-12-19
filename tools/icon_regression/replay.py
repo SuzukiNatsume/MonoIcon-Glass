@@ -21,12 +21,12 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = (
-    ROOT / "app/src/main/java/com/jerrey/monoicon/theme/mask/GeneratedMaskProcessor.kt",
-    ROOT / "app/src/main/java/com/jerrey/monoicon/theme/render/GeneratedIconBorder.kt",
+    ROOT / "app/src/main/java/io/github/suzukinatsume/monoiconglass/theme/mask/GeneratedMaskProcessor.kt",
+    ROOT / "app/src/main/java/io/github/suzukinatsume/monoiconglass/theme/render/GeneratedIconBorder.kt",
     Path(__file__).with_name("ReplayMain.kt"),
 )
-MAIN = "com.jerrey.monoicon.tools.iconregression.ReplayMainKt"
-TONE_PALETTE_SOURCE = ROOT / "app/src/main/java/com/jerrey/monoicon/theme/render/GeneratedTonePalette.kt"
+MAIN = "io.github.suzukinatsume.monoiconglass.tools.iconregression.ReplayMainKt"
+TONE_PALETTE_SOURCE = ROOT / "app/src/main/java/io/github/suzukinatsume/monoiconglass/theme/render/GeneratedTonePalette.kt"
 PALETTES = {
     "light": ((44, 32, 49), (246, 218, 253)),
     "dark": ((236, 213, 242), (53, 38, 60)),

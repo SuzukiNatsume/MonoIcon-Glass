@@ -6,7 +6,7 @@ from urllib.request import urlopen
 
 
 root = Path(__file__).resolve().parents[1]
-source = root / "app/src/main/java/com/jerrey/monoicon/theme/mask/PerfectIcons.kt"
+source = root / "app/src/main/java/io/github/suzukinatsume/monoiconglass/theme/mask/PerfectIcons.kt"
 commit = re.search(r'const val UPSTREAM_COMMIT = "([a-f0-9]{40})"', source.read_text(encoding="utf-8")).group(1)
 api = "https://api.github.com/repos/pzcn/Perfect-Icons-Completion-Project/git"
 with urlopen(f"{api}/commits/{commit}", timeout=60) as response:

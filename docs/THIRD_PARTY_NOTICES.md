@@ -14,7 +14,7 @@ KernelSU's `FloatingBottomBar.kt` attributes the compose-miuix-ui code to Apache
 
 ### 源码对应关系（Source map）
 
-MonoIcon paths are relative to its Kotlin source directory. [Browse MonoIcon source](../app/src/main/java/com/jerrey/monoicon/)
+MonoIcon paths are relative to its Kotlin source directory. [Browse MonoIcon source](../app/src/main/java/io/github/suzukinatsume/monoiconglass/)
 
 | MonoIcon | KernelSU manager source |
 | --- | --- |

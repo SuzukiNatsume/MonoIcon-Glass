@@ -18,7 +18,7 @@ val keystoreProperties = Properties().apply {
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 
 android {
-    namespace = "com.jerrey.monoicon"
+    namespace = "io.github.suzukinatsume.monoiconglass"
     ndkVersion = "28.2.13676358"
     compileSdk {
         version = release(37) {
@@ -27,7 +27,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.jerrey.monoicon"
+        applicationId = "io.github.suzukinatsume.monoiconglass"
         // Android 15 (API 35) and newer only — the miuix-blur glass engine needs the
         // AGSL runtime-shader path (API 33+) and we no longer ship a fallback.
         minSdk = 35

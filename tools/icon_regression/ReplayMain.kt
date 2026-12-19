@@ -1,7 +1,7 @@
-package com.jerrey.monoicon.tools.iconregression
+package io.github.suzukinatsume.monoiconglass.tools.iconregression
 
-import com.jerrey.monoicon.theme.mask.GeneratedMaskProcessor
-import com.jerrey.monoicon.theme.render.GeneratedIconBorder
+import io.github.suzukinatsume.monoiconglass.theme.mask.GeneratedMaskProcessor
+import io.github.suzukinatsume.monoiconglass.theme.render.GeneratedIconBorder
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -47,7 +47,7 @@ fun main(args: Array<String>) {
                     }
                 }
                 writeArgb(".argb", tonal)
-                val paletteClass = Class.forName("com.jerrey.monoicon.theme.render.GeneratedTonePalette")
+                val paletteClass = Class.forName("io.github.suzukinatsume.monoiconglass.theme.render.GeneratedTonePalette")
                 val palette = paletteClass.getField("INSTANCE").get(null)
                 val map = paletteClass.getDeclaredMethod("map", Int::class.javaPrimitiveType,
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
