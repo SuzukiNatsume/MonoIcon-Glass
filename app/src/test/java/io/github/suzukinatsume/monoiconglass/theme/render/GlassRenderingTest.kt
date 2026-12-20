@@ -86,4 +86,25 @@ class GlassRenderingTest {
         val line = GlassTile.Rim(IntArray(n*n) { if (it%n in 100..101) 255 else 0 }, n)
         assertEquals(edge, line.interiorIndex(100, 136))
     }
+
+    @Test fun flatGradientDoesNotTriggerShadowRecovery() {
+        val ramp = IntArray(side*side) { it % side }
+        assertEquals(0f, GlassTile.shadowTexture(ramp, side, 1), 0f)
+    }
+
+    @Test fun darkFieldKeepsSoftFoldsWithoutLightingFlatBackground() {
+        val base = mark(-1).copy(darkField = true, fullBleed = false,
+            color = IntArray(side*side) { rgb(5, 5, 5) })
+        val folds = base.copy(coverage = IntArray(side*side) {
+            if (it % side in 47..49) 48 else 0
+        })
+        for (mode in listOf(GlassMode.LIGHT, GlassMode.DARK)) {
+            val image = GlassTile.render(folds, mode, side, side)
+            val blank = GlassTile.render(base.copy(coverage = IntArray(side*side)), mode, side, side)
+            val center = 48*side + 48
+            val onBlack = { pixel: Int -> pixel.y() * (pixel ushr 24) / 255 }
+            assertTrue(onBlack(image[center]) > onBlack(blank[center]) + 20)
+            assertEquals(blank[center-24], image[center-24])
+        }
+    }
 }

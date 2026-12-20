@@ -173,6 +173,31 @@ internal object GlassTile {
         }
     }
 
+    private fun ridge(mask: IntArray, n: Int, x: Int, y: Int, d: Int): Float {
+        if (x < d || y < d || x >= n - d || y >= n - d) return 0f
+        val i = y * n + x
+        val across = max(mask[i-d], mask[i+d])
+        val down = max(mask[i-d*n], mask[i+d*n])
+        return max(0, mask[i] - min(across, down)) / 255f
+    }
+
+    // Estimate how often soft tones form folds instead of a monotone gradient.
+    // Use one gain for the artwork so the interiors of broad folds stay continuous.
+    internal fun shadowTexture(mask: IntArray, n: Int, step: Int): Float {
+        val d = 3 * step
+        var samples = 0
+        var folds = 0f
+        for (y in d until n - d step step) {
+            for (x in d until n - d step step) {
+                if (mask[y*n + x] !in 8..150) continue
+                samples++
+                folds += (ridge(mask, n, x, y, d) / .08f).coerceAtMost(1f)
+            }
+        }
+        val density = folds / max(samples, (n / step) * (n / step) / 25).coerceAtLeast(1)
+        return ((density - .04f) / .18f).coerceIn(0f, 1f)
+    }
+
     private fun raster(source: GlassMask, mode: GlassMode, width: Int, height: Int): IntArray {
         val n = source.size
         val d = min(width, height)
@@ -182,6 +207,7 @@ internal object GlassTile {
         val shift = max(1, n / 68)
         val step = max(1, n / 136)
         val weights = source.coverage
+        val texture = if (!opaque && source.darkField) shadowTexture(weights, n, step) else 0f
         val rim = if (opaque || source.fullBleed) null else Rim(weights, n)
         val colors = source.color
         fun at(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) weights[y * n + x] else 0
@@ -303,7 +329,18 @@ internal object GlassTile {
                             }
                             val ink = clearInk(mode, t)
                             val opacity = clearOpacity(mode, t)
-                            pixel = over(pixel, ink, a * density * opacity)
+                            // On dark fields, coverage also encodes tonal distance from the
+                            // background. Multiplying it by dark ink loses soft shadow detail.
+                            // Exclude hard edges by fading out near solid foreground pixels.
+                            var fill = a * density
+                            if (source.darkField && a < .65f) {
+                                val peak = maxOf(weights[i], above, at(sx, sy + step),
+                                    at(sx - step, sy), at(sx + step, sy)) / 255f
+                                val soft = ((.65f - peak) / .32f).coerceIn(0f, 1f)
+                                val detail = a * (1f - a) * soft * texture
+                                fill += (1f - fill) * detail
+                            }
+                            pixel = over(pixel, ink, fill * opacity)
 
                             // Outer silhouette bevel highlight
                             val relief = !source.multicolor || source.coloredField || source.invertDark
@@ -314,6 +351,13 @@ internal object GlassTile {
                             }
                             val gain = if (strong) .84f else if (source.shadedNeutral) .72f else .48f
                             var highlight = (rim?.light(sx, sy) ?: 0f) * gain * a
+
+                            // Narrow strokes can be thinner than the normal filter.
+                            // Only reinforce a crest bounded on both sides.
+                            if (rim != null && !source.darkField && a > .08f) {
+                                val stroke = ridge(weights, n, sx, sy, step)
+                                highlight = max(highlight, stroke * gain * .65f)
+                            }
 
                             // Internal color/tone boundary glass specular (petals, nested shapes, lens rings, panels)
                             if (inner == i && a > .35f && (source.multicolor || source.continuousTone || source.fullBleed || source.shadedNeutral)) {
