@@ -1,5 +1,7 @@
 # SukaIcon
 
+[下载 SukaIcon 正式版](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest)
+
 SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能的基础上提供两种互斥的桌面图标方案。
 
 - **Material 3 Expressive** 使用原版 Material 2025 管线和原有的动态配色、图标来源优先级、逐应用覆盖、圆角和尺寸设置。原版的其他配色引擎也可在这里选择。
@@ -9,7 +11,7 @@ SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能�
 
 包名为 `io.github.suzukinatsume.monoiconglass`，可覆盖安装同签名的旧版。应用关闭了上游发布检查。原版和分支共用系统主题资源，请一次只启用一个模块。
 
-运行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest` 构建和验证。发布链接位于以下上游说明，指向原版 MonoIcon。
+运行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest` 构建和验证。下方上游说明中的发布链接指向原版 MonoIcon。
 
 ## 上游说明
 
