@@ -46,11 +46,19 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
             val size = (outputSize * 2).coerceIn(32, 1024)
             val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(image)
+            // Gravity and absolute insets use the adaptive drawable's intrinsic viewport.
+            // Supersample through the canvas so fixed-size layers scale with that viewport.
+            val viewport = if (raw is AdaptiveIconDrawable) {
+                maxOf(raw.intrinsicWidth, raw.intrinsicHeight).takeIf { it > 0 } ?: size
+            } else size
+            val sampleScale = size.toFloat() / viewport
             fun read(layer: Drawable, inset: Int): IntArray {
                 val previous = layer.copyBounds()
                 image.eraseColor(Color.TRANSPARENT)
+                val saved = canvas.save()
                 try {
-                    layer.setBounds(-inset, -inset, size + inset, size + inset)
+                    canvas.scale(sampleScale, sampleScale)
+                    layer.setBounds(-inset, -inset, viewport + inset, viewport + inset)
                     if (layer is android.graphics.drawable.BitmapDrawable) {
                         val filtering = layer.paint.isFilterBitmap
                         try {
@@ -62,12 +70,13 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                     } else layer.draw(canvas)
                     return IntArray(size * size).also { image.getPixels(it, 0, size, 0, 0, size, size) }
                 } finally {
+                    canvas.restoreToCount(saved)
                     layer.bounds = previous
                 }
             }
             try {
                 if (raw is AdaptiveIconDrawable) {
-                    val extra = (size * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
+                    val extra = (viewport * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
                     val background = raw.background?.let { read(it, extra) }
                     raw.foreground?.let {
                         // Always read foreground and background in the canonical 72dp launcher viewport
@@ -81,7 +90,8 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                 val pixels = read(raw, 0)
                 GlassMask.analyze(pixels, size)?.let { return GlassDrawable(it.framed(mode), mode) }
                 if (raw is AdaptiveIconDrawable) raw.monochrome?.let { mono ->
-                    GlassMask.analyze(read(mono, (size * .25f).toInt()), size)?.let { return GlassDrawable(it.framed(mode), mode) }
+                    val extra = (viewport * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
+                    GlassMask.analyze(read(mono, extra), size)?.let { return GlassDrawable(it.framed(mode), mode) }
                 }
                 return GlassMask.contained(pixels, size)?.let { GlassDrawable(it.framed(mode), mode) }
             } finally {
