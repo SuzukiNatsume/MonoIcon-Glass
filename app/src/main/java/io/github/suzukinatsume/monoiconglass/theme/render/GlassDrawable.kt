@@ -2,7 +2,11 @@ package io.github.suzukinatsume.monoiconglass.theme.render
 
 import android.graphics.*
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.DrawableWrapper
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.VectorDrawable
 
 internal class GlassDrawable(private val source: GlassMask, private val mode: GlassMode) : Drawable() {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -23,6 +27,24 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
     }
 
     companion object {
+        const val ICON_SIZE = 384
+
+        private fun hasVector(layer: Drawable?): Boolean = when (layer) {
+            is VectorDrawable -> true
+            is DrawableWrapper -> hasVector(layer.drawable)
+            is LayerDrawable -> (0 until layer.numberOfLayers).any { hasVector(layer.getDrawable(it)) }
+            else -> false
+        }
+
+        private fun sampleSize(raw: Drawable, outputSize: Int): Int {
+            val limit = (outputSize * 2).coerceIn(32, 1024)
+            // Keep small raster artwork at source resolution until the mask is composed.
+            // Adaptive layers share one grid so their gravity and insets stay aligned.
+            if (raw !is BitmapDrawable) return limit
+            val bitmap = raw.bitmap
+            return maxOf(bitmap.width, bitmap.height).coerceIn(minOf(128, limit), limit)
+        }
+
         fun initial(label: String, size: Int, mode: GlassMode): GlassDrawable {
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -43,23 +65,29 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
         }
 
         fun from(raw: Drawable, outputSize: Int, mode: GlassMode): GlassDrawable? {
-            val size = (outputSize * 2).coerceIn(32, 1024)
+            val size = sampleSize(raw, outputSize)
             val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(image)
             // Gravity and absolute insets use the adaptive drawable's intrinsic viewport.
             // Supersample through the canvas so fixed-size layers scale with that viewport.
             val viewport = if (raw is AdaptiveIconDrawable) {
                 maxOf(raw.intrinsicWidth, raw.intrinsicHeight).takeIf { it > 0 } ?: size
             } else size
-            val sampleScale = size.toFloat() / viewport
+            val vectorSize = (outputSize * 4).coerceIn(size, 1024)
+            var vectorImage: Bitmap? = null
             fun read(layer: Drawable, inset: Int): IntArray {
                 val previous = layer.copyBounds()
-                image.eraseColor(Color.TRANSPARENT)
+                val target = if (vectorSize > size && hasVector(layer)) {
+                    vectorImage ?: Bitmap.createBitmap(vectorSize, vectorSize, Bitmap.Config.ARGB_8888)
+                        .also { vectorImage = it }
+                } else image
+                val canvas = Canvas(target)
+                val sampleScale = target.width.toFloat() / viewport
+                target.eraseColor(Color.TRANSPARENT)
                 val saved = canvas.save()
                 try {
                     canvas.scale(sampleScale, sampleScale)
                     layer.setBounds(-inset, -inset, viewport + inset, viewport + inset)
-                    if (layer is android.graphics.drawable.BitmapDrawable) {
+                    if (layer is BitmapDrawable) {
                         val filtering = layer.paint.isFilterBitmap
                         try {
                             layer.paint.isFilterBitmap = true
@@ -68,7 +96,10 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                             layer.paint.isFilterBitmap = filtering
                         }
                     } else layer.draw(canvas)
-                    return IntArray(size * size).also { image.getPixels(it, 0, size, 0, 0, size, size) }
+                    val side = target.width
+                    val pixels = IntArray(side * side)
+                    target.getPixels(pixels, 0, side, 0, 0, side, side)
+                    return if (side == size) pixels else Sampling.reduce(pixels, side, size)
                 } finally {
                     canvas.restoreToCount(saved)
                     layer.bounds = previous
@@ -95,6 +126,7 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                 }
                 return GlassMask.contained(pixels, size)?.let { GlassDrawable(it.framed(mode), mode) }
             } finally {
+                vectorImage?.recycle()
                 image.recycle()
             }
         }

@@ -45,6 +45,13 @@ class GlassRenderingTest {
         }
     }
 
+    @Test fun fractionalReductionKeepsThinLinesAndIgnoresTransparentRgb() {
+        val line = IntArray(9) { if (it % 3 == 1) -1 else 0x00ff0000 }
+        assertArrayEquals(IntArray(4) { 0x55ffffff }, Sampling.reduce(line, 3, 2))
+        val white = IntArray(1024 * 1024) { -1 }
+        assertTrue(Sampling.reduce(white, 1024, 576).all { it == -1 })
+    }
+
     @Test fun averagingDoesNotIntroduceBlackHalos() {
         val sample = Sampling.half(intArrayOf(-1,0,0,0),1,1).single()
         assertEquals(0x40ffffff, sample)

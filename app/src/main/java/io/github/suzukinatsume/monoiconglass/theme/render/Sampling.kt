@@ -54,6 +54,38 @@ internal object Sampling {
         return source.copy(size = side, color = colors, field = field, coverage = coverage)
     }
 
+    /** Integrate the exact pixel footprint of a vector raster, including partial edge pixels. */
+    fun reduce(pixels: IntArray, side: Int, target: Int): IntArray {
+        require(side in 1..1024 && target in 1..side && pixels.size == side * side)
+        val area = side * side
+        return IntArray(target * target) { index ->
+            // Coordinates in units of 1/target source pixel avoid rounding boundaries.
+            val left = index % target * side
+            val top = index / target * side
+            var alpha = 0
+            var red = 0L
+            var green = 0L
+            var blue = 0L
+            for (y in top / target..(top + side - 1) / target) {
+                val height = minOf(top + side, (y + 1) * target) - maxOf(top, y * target)
+                for (x in left / target..(left + side - 1) / target) {
+                    val width = minOf(left + side, (x + 1) * target) - maxOf(left, x * target)
+                    val pixel = pixels[y * side + x]
+                    val weight = width * height * (pixel ushr 24)
+                    alpha += weight
+                    red += pixel.r().toLong() * weight
+                    green += pixel.g().toLong() * weight
+                    blue += pixel.b().toLong() * weight
+                }
+            }
+            val opacity = (alpha + area / 2) / area
+            if (opacity == 0) 0 else {
+                fun channel(sum: Long) = ((sum + alpha / 2) / alpha).toInt()
+                (opacity shl 24) or (channel(red) shl 16) or (channel(green) shl 8) or channel(blue)
+            }
+        }
+    }
+
     fun half(pixels: IntArray, w: Int, h: Int): IntArray {
         val result = IntArray(w*h)
         val stride = w*2

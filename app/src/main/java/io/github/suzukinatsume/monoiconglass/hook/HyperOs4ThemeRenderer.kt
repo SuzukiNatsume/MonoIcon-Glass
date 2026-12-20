@@ -11,6 +11,7 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeIconZip
 import io.github.suzukinatsume.monoiconglass.theme.mask.MaskStrategy
 import io.github.suzukinatsume.monoiconglass.theme.mask.PackageIconEligibility
 import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
+import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -20,7 +21,7 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 internal object HyperOs4ThemeRenderer {
-    private const val SIZE = 192
+    private const val MATERIAL_SIZE = 192
     private const val TAG = "MonoIcon.ThemeArchive"
 
     /** Changes affecting any installed icon, including per-app overrides. */
@@ -49,6 +50,7 @@ internal object HyperOs4ThemeRenderer {
             else packages.associateWith { launcherActivities(pm, it) }
         check(packages != null || catalog.isNotEmpty()) { "Launcher catalog unavailable" }
         val glassMode = settings.glassMode
+        val iconSize = if (glassMode == null) MATERIAL_SIZE else GlassDrawable.ICON_SIZE
         val environment = environment(context, settings)
         check(directory.mkdirs() || directory.isDirectory) { "Could not access the icon rendering workspace" }
         val batchDir = Files.createTempDirectory(directory.toPath(), "icons-").toFile()
@@ -97,16 +99,16 @@ internal object HyperOs4ThemeRenderer {
                             runCatching(recover).getOrNull()
                         }
                         val drawable = if (glassMode != null) {
-                            settings.buildGlass(raw, SIZE) {
+                            settings.buildGlass(raw, iconSize) {
                                 runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(pkg.substringAfterLast('.'))
                             }
                         } else {
-                            val themed = settings.build(context, raw, identity, packageDefault, SIZE)
+                            val themed = settings.build(context, raw, identity, packageDefault, iconSize)
                             if (perfectOnly && themed?.source != MaskStrategy.SOURCE_PERFECT_ICONS) return@png false
                             themed?.drawable ?: raw ?: return@png false
                         }
                         try {
-                            drawable.writeHyperOsPng(file, SIZE, SIZE)
+                            drawable.writeHyperOsPng(file, iconSize, iconSize)
                         } catch (failure: Exception) {
                             throw IOException("Could not write the PNG for $identity", failure)
                         }
@@ -170,7 +172,7 @@ internal object HyperOs4ThemeRenderer {
             module.lastUpdateTime.toString(), qualifiers)
         val glassMode = settings.glassMode
         if (settings.original) return digest(common, "original")
-        return if (glassMode != null) digest(common, "glass-v2", glassMode.name)
+        return if (glassMode != null) digest(common, "glass-v2", GlassDrawable.ICON_SIZE.toString(), glassMode.name)
         else digest(common, "material", settings.style.theme, settings.style.engine,
             settings.style.variant, settings.foreground.toString(), settings.background.toString())
     }

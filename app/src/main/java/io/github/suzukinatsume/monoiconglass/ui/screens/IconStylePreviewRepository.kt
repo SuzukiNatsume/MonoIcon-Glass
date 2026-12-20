@@ -152,7 +152,7 @@ object IconStylePreviewRepository {
                     )?.let { HyperOs4DefaultThemeIcons.load(it, context.resources) }
                     fun drawExample(raw: Drawable): IconStyleExample {
                         val icon = if (mode == null) raw
-                            else GlassDrawable.from(raw, SIZE, mode) ?: GlassDrawable.initial(label, SIZE, mode)
+                            else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode) ?: GlassDrawable.initial(label, GlassDrawable.ICON_SIZE, mode)
                         return glassExample(identity, label, icon)
                     }
                     if (stock != null) drawExample(stock)
@@ -166,15 +166,16 @@ object IconStylePreviewRepository {
                 if (result.size == COUNT) break
                 currentCoroutineContext().ensureActive()
                 val raw = context.getDrawable(id) ?: continue
-                val icon = if (mode == null) raw else GlassDrawable.from(raw, SIZE, mode) ?: continue
+                val icon = if (mode == null) raw else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode) ?: continue
                 result += glassExample("framework:$id", null, icon)
             }
             result
         }
 
     private fun glassExample(identity: String, label: String?, icon: Drawable): IconStyleExample {
-        val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        icon.setBounds(0, 0, SIZE, SIZE)
+        val side = if (icon is GlassDrawable) GlassDrawable.ICON_SIZE else SIZE
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, side, side)
         icon.draw(Canvas(bitmap))
         return IconStyleExample(identity, label, bitmap, null)
     }
