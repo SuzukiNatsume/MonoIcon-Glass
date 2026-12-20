@@ -114,6 +114,65 @@ internal object GlassTile {
         return Sampling.half(raster(hi, mode, width * 2, height * 2), width, height)
     }
 
+    // Filter coverage only. The artwork itself keeps its original antialiasing.
+    internal class Rim(mask: IntArray, private val n: Int) {
+        private val field = IntArray(mask.size)
+        private val radius = max(1, (n / 96f).roundToInt())
+        private val delta = max(1, radius / 2)
+        private val span = 2 * radius + 1
+
+        init {
+            // Transpose each pass so both running sums read contiguous rows.
+            fun pass(src: IntArray, dst: IntArray) {
+                for (y in 0 until n) {
+                    val row = y * n
+                    var sum = 0
+                    for (x in -radius..radius) sum += src[row + x.coerceIn(0, n - 1)]
+                    for (x in 0 until n) {
+                        dst[x * n + y] = sum
+                        sum += src[row + min(n - 1, x + radius + 1)] - src[row + max(0, x - radius)]
+                    }
+                }
+            }
+            val tmp = IntArray(mask.size)
+            pass(mask, tmp)
+            pass(tmp, field)
+        }
+
+        // Near a cutout, the source colour can still contain the old background.
+        // Sample inward only on broad, solid shapes. Leave thin strokes intact.
+        fun interiorIndex(x: Int, y: Int): Int {
+            val i = y*n + x
+            val total = 255 * span * span
+            if (field[i] == total || field[i] < total / 4) return i
+            val gx = field[y*n + min(n-1, x+delta)] - field[y*n + max(0, x-delta)]
+            val gy = field[min(n-1, y+delta)*n + x] - field[max(0, y-delta)*n + x]
+            val length = sqrt(gx.toFloat()*gx + gy.toFloat()*gy)
+            if (length < total * .2f) return i
+            val offset = (1f - field[i].toFloat() / total) * span / length
+            val u = (x + gx * offset).roundToInt().coerceIn(0, n-1)
+            val v = (y + gy * offset).roundToInt().coerceIn(0, n-1)
+            val j = v*n + u
+            return if (field[j] > total * .88f) j else i
+        }
+
+        fun light(x: Int, y: Int): Float {
+            val i = y * n + x
+            val total = 255 * span * span
+            val value = field[i]
+            if (value == 0 || value == total) return 0f
+            val gx = (field[y*n + min(n-1, x+delta)] - field[y*n + max(0, x-delta)]).toFloat()
+            val gy = (field[min(n-1, y+delta)*n + x] - field[max(0, y-delta)*n + x]).toFloat()
+            val length = sqrt(gx*gx + gy*gy)
+            if (length == 0f) return 0f
+            // First-order signed distance to the half-coverage contour, in source pixels.
+            val distance = (value - total * .5f) * (2 * delta) / length
+            val band = max(0f, 1f - abs(distance) / max(1.25f, n / 105f))
+            val confidence = min(1f, length * span / (total * 1.5f * delta))
+            return band * band * (3 - 2 * band) * confidence * (.92f + .08f * gy / length)
+        }
+    }
+
     private fun raster(source: GlassMask, mode: GlassMode, width: Int, height: Int): IntArray {
         val n = source.size
         val d = min(width, height)
@@ -123,6 +182,7 @@ internal object GlassTile {
         val shift = max(1, n / 68)
         val step = max(1, n / 136)
         val weights = source.coverage
+        val rim = if (opaque || source.fullBleed) null else Rim(weights, n)
         val colors = source.color
         fun at(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) weights[y * n + x] else 0
         fun colAt(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) colors[y * n + x] else 0
@@ -141,7 +201,8 @@ internal object GlassTile {
                 val sx = x - (width - d) / 2
                 if (sx in 0 until n && sy in 0 until n) {
                     val i = sy * n + sx
-                    val c = colors[i]
+                    val inner = rim?.interiorIndex(sx, sy) ?: i
+                    val c = if (weights[inner] >= 245) colors[inner] else colors[i]
                     if (opaque && source.retainField) {
                         if (source.sparseSource && source.lightField) {
                             val rimFade = ((e - 1.0f) / 2.0f).coerceIn(0f, 1f)
@@ -173,8 +234,6 @@ internal object GlassTile {
                     }
                     if (a > 0f) {
                         val above = at(sx, sy - step)
-                        val below = at(sx, sy + step)
-                        val bevel = (1f - min(above, below) / 255f) * a
                         if (opaque) {
                             val ink = when {
                                 source.fullBleed -> c
@@ -248,17 +307,16 @@ internal object GlassTile {
 
                             // Outer silhouette bevel highlight
                             val relief = !source.multicolor || source.coloredField || source.invertDark
-                            if (relief && !source.continuousTone) {
+                            val strong = relief && !source.continuousTone
+                            if (strong) {
                                 val lower = (1f - at(sx, sy + 3 * step) / 255f) * a
                                 pixel = over(pixel, 0x101820, lower * .08f)
-                                pixel = over(pixel, 0xffffff, bevel * .84f)
-                            } else if (a > .2f) {
-                                val outerRim = if (source.shadedNeutral) .72f else .48f
-                                pixel = over(pixel, 0xffffff, bevel * outerRim)
                             }
+                            val gain = if (strong) .84f else if (source.shadedNeutral) .72f else .48f
+                            var highlight = (rim?.light(sx, sy) ?: 0f) * gain * a
 
                             // Internal color/tone boundary glass specular (petals, nested shapes, lens rings, panels)
-                            if (a > .35f && (source.multicolor || source.continuousTone || source.fullBleed || source.shadedNeutral)) {
+                            if (inner == i && a > .35f && (source.multicolor || source.continuousTone || source.fullBleed || source.shadedNeutral)) {
                                 val wUp = min(weights[i], at(sx, sy - step)) / 255f
                                 val wDn = min(weights[i], at(sx, sy + step)) / 255f
                                 val wLt = min(weights[i], at(sx - step, sy)) / 255f
@@ -279,10 +337,16 @@ internal object GlassTile {
                                         else -> .54f
                                     }
                                     if (edgeGain > .02f) {
-                                        pixel = over(pixel, 0xffffff, edgeStrength * upperBias * a * edgeGain)
+                                        // A partially covered neighbour can contain background colour.
+                                        val interior = minOf(wUp, wDn, wLt, wRt,
+                                            minOf(at(sx-2*step, sy), at(sx+2*step, sy),
+                                                at(sx, sy-2*step), at(sx, sy+2*step)) / 255f)
+                                        val fade = ((interior - .55f) / .4f).coerceIn(0f, 1f)
+                                        highlight = max(highlight, edgeStrength * upperBias * a * edgeGain * fade)
                                     }
                                 }
                             }
+                            if (highlight > 0f) pixel = over(pixel, 0xffffff, highlight)
                         }
                     }
                 }

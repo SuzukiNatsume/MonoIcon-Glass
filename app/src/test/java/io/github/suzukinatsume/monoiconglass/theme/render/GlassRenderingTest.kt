@@ -61,4 +61,29 @@ class GlassRenderingTest {
             if (diagonal.coverage[i] > 0) assertEquals(255, diagonal.color[i].y())
         }
     }
+
+    @Test fun rimFollowsCurvesAndRejectsFlatCoverage() {
+        val n = 272
+        val mask = IntArray(n*n) {
+            val x = it % n - 136
+            val y = it / n - 136
+            if (x*x + y*y <= 10000) 255 else 0
+        }
+        val rim = GlassTile.Rim(mask, n)
+        for ((x, y) in listOf(100 to 0, 0 to 100, 0 to -100, 60 to 80, -80 to -60)) {
+            assertTrue(rim.light(136+x, 136+y) in .62f..1f)
+            assertEquals(0f, rim.light(136+x*9/10, 136+y*9/10), 0f)
+        }
+        val flat = GlassTile.Rim(IntArray(n*n) { 128 }, n)
+        assertEquals(0f, flat.light(0, 0), 0f)
+    }
+
+    @Test fun fringeSamplingRequiresSolidInterior() {
+        val n = 272
+        val edge = 136*n + 100
+        val solid = GlassTile.Rim(IntArray(n*n) { if (it%n >= 100) 255 else 0 }, n)
+        assertTrue(solid.interiorIndex(100, 136) in edge+1..edge+4)
+        val line = GlassTile.Rim(IntArray(n*n) { if (it%n in 100..101) 255 else 0 }, n)
+        assertEquals(edge, line.interiorIndex(100, 136))
+    }
 }

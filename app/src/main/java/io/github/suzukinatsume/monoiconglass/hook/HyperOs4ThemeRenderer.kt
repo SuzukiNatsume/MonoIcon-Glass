@@ -172,7 +172,7 @@ internal object HyperOs4ThemeRenderer {
             module.lastUpdateTime.toString(), qualifiers)
         val glassMode = settings.glassMode
         if (settings.original) return digest(common, "original")
-        return if (glassMode != null) digest(common, "glass-v3", GlassDrawable.ICON_SIZE.toString(), glassMode.name)
+        return if (glassMode != null) digest(common, "glass-v5", GlassDrawable.ICON_SIZE.toString(), glassMode.name)
         else digest(common, "material", settings.style.theme, settings.style.engine,
             settings.style.variant, settings.foreground.toString(), settings.background.toString())
     }
