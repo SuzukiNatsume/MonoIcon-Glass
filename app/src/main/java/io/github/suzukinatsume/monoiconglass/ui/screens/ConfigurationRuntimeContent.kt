@@ -58,7 +58,6 @@ internal fun ConfigurationRuntimeContent(
                 append("\nAndroid API ${environment.sdk}")
                 append("\n${word("处理器架构", "ABI", "ABI")}: ${environment.abi}")
                 append("\n${word("模块", "モジュール", "Module")}: ${if (runtime.enabled) word("已启用", "有効", "Enabled") else word("已停用", "無効", "Disabled")}")
-                if (runtime.safetyBlocked) append("\n${word("启动保护已停用模块", "起動保護により無効", "Disabled by startup protection")}")
             },
         )
         ArrowPreference(
@@ -74,7 +73,6 @@ internal fun ConfigurationRuntimeContent(
             modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
     }
 
-    if (environment.isHyperOs4) {
         val report = if (environment.themeArchiveAvailable) ThemeSyncReport.parse(themeStatus) else null
         Card(Modifier.padding(top = 12.dp).fillMaxWidth().testTag("hyperos4-icon-compatibility")) {
             BasicComponent(
@@ -111,7 +109,6 @@ internal fun ConfigurationRuntimeContent(
                     onClick = onAcceptTheme,
                 )
             }
-        }
     }
 
     runtime.processes.forEach { process ->

@@ -217,7 +217,7 @@ internal object SystemUiIconHooks {
     /** Notification icons follow the module's master switch; the feature stays enabled. */
     private fun active(): Boolean =
         ConfigManager.isEnabled() && ConfigManager.isNotificationIconsEnabled() &&
-            (!HyperOs4Environment.isVersion4() || ConfigManager.iconSchemeForHooks() == IconScheme.MATERIAL)
+            ConfigManager.iconSchemeForHooks() == IconScheme.MATERIAL
 
     // ── Generation ────────────────────────────────────────────────────
 

@@ -9,7 +9,6 @@ import android.graphics.RectF
 import android.graphics.Region
 import androidx.core.graphics.PathParser
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.github.suzukinatsume.monoiconglass.theme.mask.MiuiIconShapeCompat
 import io.github.suzukinatsume.monoiconglass.theme.render.ColoredMonochromeDrawable
 import io.github.suzukinatsume.monoiconglass.theme.render.IconAppearance
 import io.github.suzukinatsume.monoiconglass.theme.render.IconShape
@@ -111,15 +110,6 @@ class IconAppearanceInstrumentedTest {
             assertEquals("supplied glyph color", Color.BLUE, clone.getPixel(240, 120))
             assertEquals("supplied plate color", Color.RED, clone.getPixel(240, 40))
         } finally { original.recycle(); clone.recycle(); mask.recycle() }
-    }
-
-    @Test fun miuiBitmapCacheIncludesIntermediateRadius() {
-        val rounded = requireNotNull(MiuiIconShapeCompat.maskCopy(200, 0))
-        val circle = requireNotNull(MiuiIconShapeCompat.maskCopy(200, 100))
-        try {
-            assertTrue(Color.alpha(rounded.getPixel(40, 4)) > 127)
-            assertEquals(0, Color.alpha(circle.getPixel(40, 4)))
-        } finally { rounded.recycle(); circle.recycle() }
     }
 
     private fun render(drawable: android.graphics.drawable.Drawable, width: Int, height: Int): Bitmap =

@@ -7,7 +7,7 @@ SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能�
 - **Material 3 Expressive** 使用原版 Material 2025 管线和原有的动态配色、图标来源优先级、逐应用覆盖、圆角和尺寸设置。原版的其他配色引擎也可在这里选择。
 - **Liquid Glass** 提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time。Original 恢复系统主题图标。Auto Wallpaper 根据壁纸主色明暗选择透明外观，Auto Time 在本地时间 06:00 至 18:00 使用 Clear Light，其余时间使用 Clear Dark。HyperOS 4 上读取本机图标并生成玻璃主题资源，兼容的动态日历、时钟和天气沿用 ROM 的数据绑定与动画定义。
 
-在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。切换图标方案、修改玻璃外观或手动刷新桌面图标时，主题同步完成后会自动重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。HyperOS 3 继续走原版 Material 桌面 Hook。HyperOS 4 的 Material 通知图标随 Material 方案启用。
+在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。切换图标方案、修改玻璃外观或手动刷新桌面图标时，主题同步完成后会自动重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。Material 通知图标随 Material 方案启用。
 
 HyperOS 4 首页的「强制同步图标」默认开启。系统主题更换图标后会自动重新应用当前方案，关闭开关可在冲突时暂停同步。
 
@@ -33,16 +33,16 @@ HyperOS 4 首页的「强制同步图标」默认开启。系统主题更换图�
 
 ## 使用前确认
 
-需要 Android 15 或更高版本、arm64 设备、Root 权限和支持 API 102 的 LSPosed。
+需要 HyperOS 4（Android 15 或更高版本）、arm64 设备、Root 权限和支持 API 102 的 LSPosed。
 
-HyperOS 3 使用 Java 桌面的图标处理。HyperOS 4 在 Android 主用户下同步系统主题图标。若当前主题提供单应用静态大图标，且桌面正在使用，MonoIcon 也可为 2×1、1×2 和 2×2 图标换色。动态大图标和应用配对图标保留原主题样式。
+SukaIcon 在 Android 主用户下同步系统主题图标。若当前主题提供单应用静态大图标，且桌面正在使用，SukaIcon 也可为 2×1、1×2 和 2×2 图标换色。动态大图标和应用配对图标保留原主题样式。
 
 ## 安装与使用
 
 1. 从发布页下载并安装 APK。
-2. 在 LSPosed 中启用 MonoIcon。HyperOS 4 勾选「系统界面」和「系统框架」，首次启用「系统框架」后重启手机。HyperOS 3 勾选「系统桌面」和「系统界面」。
-3. 打开 MonoIcon，按 Root 管理器提示授权。「启用模块」默认开启。需要重新加载桌面和系统界面时，可使用右上角电源菜单。HyperOS 4 选择「重启桌面和系统界面」，HyperOS 3 选择「重启作用域」。
-4. 在「图标样式」选择配色和形状。HyperOS 4 会在图标样式变更或系统切换深浅色模式时刷新桌面图标。也可在主页点「刷新桌面图标」，在「运行诊断」查看同步状态。
+2. 在 LSPosed 中启用 SukaIcon，勾选「系统界面」和「系统框架」，首次启用「系统框架」后重启手机。
+3. 打开 SukaIcon，按 Root 管理器提示授权。「启用模块」默认开启。需要重新加载桌面和系统界面时，可使用右上角电源菜单的「重启桌面和系统界面」。
+4. 在「图标样式」选择配色和形状。系统会在图标样式变更或切换深浅色模式时刷新桌面图标。也可在主页点「刷新桌面图标」，在「运行诊断」查看同步状态。
 
 需要使用 Perfect Icons 时，MonoIcon 会按包名在后台下载并缓存图标。图案取自 Perfect Icons 的前景，背景色始终由 MonoIcon 根据当前配色生成。下载期间或前景不可用时会继续尝试下一来源。所有来源都不可用时保留应用图标。[Perfect Icons 项目](https://github.com/pzcn/Perfect-Icons-Completion-Project)
 
@@ -63,7 +63,6 @@ HyperOS 3 使用 Java 桌面的图标处理。HyperOS 4 在 Android 主用户下
 - 在 HyperOS 4 上切换系统主题后，若同步暂停，可在「运行诊断」选择「在当前主题上应用 MonoIcon」。如果系统移除了图标主题且仍有有效备份，可选「恢复原主题图标」。从早期使用 NativeHook 的版本升级后，请重启一次手机。
 - 选定的取色来源无法提供壁纸颜色时，使用默认配色。动态壁纸的当前画面不可用时，预览会使用同一壁纸的上次画面或缩略图。没有可用图片时，显示默认背景。
 - 图标没有变化时，检查 LSPosed 作用域、Root 授权和「启用模块」。在 HyperOS 4 上，若同步失败，可在「运行诊断」的「系统主题图标」下查看同步阶段，长按原因可复制。
-- HyperOS 3 桌面启动失败时，启动保护可能自动停用模块。要重试，在主页重新开启「启用模块」，再点「重启作用域」。
 
 反馈时请附上机型、系统版本、桌面版本、MonoIcon 和 LSPosed 版本、复现步骤及实际表现。若涉及 HyperOS 4 同步，请附上诊断中的同步阶段和原因。若涉及大图标，也请注明图标尺寸和系统主题。 [反馈问题](https://github.com/Jerrey-liang/MonoIcon/issues)
 
@@ -90,16 +89,16 @@ Version 2.7.0 adds Perfect Icons, configurable icon source priority and a Japane
 
 ### Requirements
 
-You need Android 15 or newer, an arm64 device, root access and an LSPosed build that supports API 102.
+You need HyperOS 4 (Android 15 or newer), an arm64 device, root access and an LSPosed build that supports API 102.
 
-HyperOS 3 uses Java launcher icon processing. On HyperOS 4, MonoIcon syncs system theme icons for the primary Android user. If the current theme provides static large icons for single apps and they're in use on the home screen, MonoIcon can recolour them in 2×1, 1×2 and 2×2 sizes. Dynamic and paired-app large icons keep their theme artwork.
+SukaIcon syncs system theme icons for the primary Android user. If the current theme provides static large icons for single apps and they're in use on the home screen, SukaIcon can recolour them in 2×1, 1×2 and 2×2 sizes. Dynamic and paired-app large icons keep their theme artwork.
 
 ### Installation and setup
 
 1. Download and install the APK from the release page.
-2. Enable MonoIcon in LSPosed. On HyperOS 4, select **System UI** and **System Framework**, then reboot if you enabled **System Framework** for the first time. On HyperOS 3, select **System launcher** and **System UI**.
-3. Open MonoIcon and grant root access when prompted. **Enable module** is on by default. To reload the launcher and System UI, open the top-right power menu. Select **Restart launcher and System UI** on HyperOS 4 or **Restart scope** on HyperOS 3.
-4. Choose your colours and shape under **Icon style**. On HyperOS 4, launcher icons refresh when you change their style or switch between light and dark modes. To refresh them manually, select **Refresh launcher icons** on **Home**. Open **Diagnostics** to check sync status.
+2. Enable SukaIcon in LSPosed. Select **System UI** and **System Framework**, then reboot if you enabled **System Framework** for the first time.
+3. Open SukaIcon and grant root access when prompted. **Enable module** is on by default. To reload the launcher and System UI, open the top-right power menu and select **Restart launcher and System UI**.
+4. Choose your colours and shape under **Icon style**. Launcher icons refresh when you change their style or switch between light and dark modes. To refresh them manually, select **Refresh launcher icons** on **Home**. Open **Diagnostics** to check sync status.
 
 MonoIcon downloads and caches Perfect Icons artwork by package name when needed. It uses the foreground artwork and draws the background with the current MonoIcon palette. If the download is pending or the foreground is unusable, MonoIcon tries the next source. If no source works, the app keeps its original icon. [Perfect Icons project](https://github.com/pzcn/Perfect-Icons-Completion-Project)
 
@@ -120,7 +119,6 @@ If HyperOS requires permission to read installed apps, grant it from **Icon styl
 - If sync pauses after you switch themes on HyperOS 4, select **Apply MonoIcon to the current theme** under **Diagnostics**. If the system removed the icon theme and a valid backup is available, select **Restore original theme icons**. Reboot once after upgrading from an older version that used NativeHook.
 - MonoIcon uses its default colours when the chosen source provides no wallpaper colours. When the current live wallpaper frame is unavailable, the preview can use the last frame from the same wallpaper or its thumbnail. With no available image, it shows the default background.
 - If icons stay unchanged, check the LSPosed scopes, root permission and **Enable module**. On HyperOS 4, open **Diagnostics** and look under **System theme icons** for the failed sync stage. Long-press the cause to copy it.
-- On HyperOS 3, startup protection may disable the module if the launcher fails to start. To retry, turn **Enable module** back on and select **Restart scope**.
 
 When reporting an issue, include your device model, OS and launcher versions, MonoIcon and LSPosed versions, steps to reproduce and what happened. For HyperOS 4 sync issues, include the stage and cause from Diagnostics. For large icon issues, include the icon size and system theme. [Report an issue](https://github.com/Jerrey-liang/MonoIcon/issues)
 

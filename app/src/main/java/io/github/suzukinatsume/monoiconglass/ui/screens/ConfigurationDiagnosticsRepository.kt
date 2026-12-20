@@ -16,7 +16,6 @@ internal data class LauncherEnvironment(
     val launcher: String = "",
     val sdk: Int = Build.VERSION.SDK_INT,
     val abi: String = Build.SUPPORTED_ABIS.joinToString(),
-    val isHyperOs4: Boolean = false,
     val themeArchiveAvailable: Boolean = false,
 )
 internal data class RuntimeHookPoint(
@@ -39,7 +38,6 @@ internal data class RuntimeHookProcess(
 internal data class ConfigurationRuntime(
     val environment: LauncherEnvironment = LauncherEnvironment(),
     val enabled: Boolean = false,
-    val safetyBlocked: Boolean = false,
     val processes: List<RuntimeHookProcess> = emptyList(),
 )
 
@@ -58,18 +56,14 @@ internal object ConfigurationDiagnosticsRepository {
             },
             system = Build.VERSION.INCREMENTAL,
             launcher = info?.let { "${it.versionName.orEmpty()} (${it.longVersionCode})" }.orEmpty(),
-            isHyperOs4 = HyperOs4Environment.isVersion4(),
             themeArchiveAvailable = HyperOs4Environment.isSupported(context),
         )
     }
 
     suspend fun load(context: Context, environment: LauncherEnvironment): ConfigurationRuntime {
         val app = context.applicationContext
-        val packages = if (environment.isHyperOs4 || environment.engine != LauncherEngine.JAVA) {
-            listOf("com.android.systemui")
-        } else listOf("com.miui.home", "com.android.systemui")
+        val packages = listOf("com.android.systemui")
         val nonce = HookDiagnostics.requestSnapshots(app, packages)
-        // Give the already-running Java hosts time to answer without doing IO in their hook callbacks.
         delay(650)
         val boot = HookDiagnostics.currentBootId()
         val reports = HookDiagnostics.readSnapshots(app)
@@ -93,7 +87,6 @@ internal object ConfigurationDiagnosticsRepository {
         return ConfigurationRuntime(
             environment = environment,
             enabled = ConfigManager.isEnabledFromUi(),
-            safetyBlocked = ConfigManager.isSafetyBlockedFromUi(),
             processes = processes,
         )
     }

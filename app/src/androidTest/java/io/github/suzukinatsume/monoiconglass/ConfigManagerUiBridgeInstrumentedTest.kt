@@ -96,18 +96,6 @@ class ConfigManagerUiBridgeInstrumentedTest {
     }
 
     @Test
-    fun ordinaryMasterSwitchCannotClearPersistentSafetyLatch() {
-        field("uiRemotePrefs").set(null, remote)
-        ConfigManager.setSafetyBlocked(true)
-        assertTrue(local.getBoolean("safety_blocked", false))
-        assertTrue(remote.getBoolean("safety_blocked", false))
-        ConfigManager.setEnabled(true)
-        assertFalse(ConfigManager.isEnabledFromUi())
-        ConfigManager.setSafetyBlocked(false)
-        assertTrue(ConfigManager.isEnabledFromUi())
-    }
-
-    @Test
     fun geometrySlidersMigrateLegacyAndReplayOfflineIntegerPreferences() {
         local.edit().putBoolean("circle_icons", true).commit()
         assertEquals(100, ConfigManager.getIconRoundnessPercentFromUi())

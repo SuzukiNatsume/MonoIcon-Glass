@@ -10,7 +10,6 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 import androidx.compose.ui.platform.LocalConfiguration
-import io.github.suzukinatsume.monoiconglass.hook.HyperOs4Environment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -87,10 +86,9 @@ fun IconStyleScreen(
     val wallpaperColorStrings = rememberWallpaperColorSourceStrings()
     val wallpaperColorMode by ConfigManager.wallpaperColorMode.collectAsState()
     val repositoryWallpaper by WallpaperSourceRepository.state.collectAsState()
-    val supportsGlass = remember { HyperOs4Environment.isVersion4() }
     var scheme by remember { mutableStateOf(ConfigManager.iconSchemeFromUi()) }
     var glassAppearance by remember { mutableStateOf(ConfigManager.glassAppearance()) }
-    val glassSelected = supportsGlass && scheme == IconScheme.LIQUID_GLASS
+    val glassSelected = scheme == IconScheme.LIQUID_GLASS
     val colorEngineEnabled = (wallpaperSnapshot ?: repositoryWallpaper).usesRootColors(wallpaperColorMode)
     var sourceChain by remember { mutableStateOf(ConfigManager.getDefaultIconSourceChainFromUi()) }
     var roundness by remember { mutableIntStateOf(ConfigManager.getIconRoundnessPercentFromUi()) }
@@ -121,14 +119,13 @@ fun IconStyleScreen(
 
     Column(modifier = modifier.padding(top = 12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(PageSpacing.betweenCards)) {
-            if (supportsGlass) {
-                val language = strings.uiLanguage
-                fun label(zh: String, ja: String, en: String) = when (language) {
-                    UiLanguage.CHINESE -> zh
-                    UiLanguage.JAPANESE -> ja
-                    UiLanguage.ENGLISH -> en
-                }
-                Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
+            val language = strings.uiLanguage
+            fun label(zh: String, ja: String, en: String) = when (language) {
+                UiLanguage.CHINESE -> zh
+                UiLanguage.JAPANESE -> ja
+                UiLanguage.ENGLISH -> en
+            }
+            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
                     OverlayDropdownPreference(
                         title = label("图标方案", "アイコン方式", "Icon scheme"),
                         items = listOf("Material 3 Expressive", "Liquid Glass"),
@@ -153,7 +150,6 @@ fun IconStyleScreen(
                             },
                         )
                     }
-                }
             }
             if (glassSelected) return@Column
 
@@ -294,7 +290,6 @@ fun IconStyleScreen(
 /** The style tab uses the same pinned preview host as its parameter subpages. */
 @Composable
 internal fun GlobalIconStylePreview(variant: String) {
-    val supportsGlass = remember { HyperOs4Environment.isVersion4() }
     var scheme by remember { mutableStateOf(ConfigManager.iconSchemeFromUi()) }
     var glassAppearance by remember { mutableStateOf(ConfigManager.glassAppearance()) }
     val schemeScope = rememberCoroutineScope()
@@ -310,7 +305,7 @@ internal fun GlobalIconStylePreview(variant: String) {
         ConfigManager.addOnConfigChangedListener(listener)
         onDispose { ConfigManager.removeOnConfigChangedListener(listener) }
     }
-    if (supportsGlass && scheme == IconScheme.LIQUID_GLASS) {
+    if (scheme == IconScheme.LIQUID_GLASS) {
         GlassIconStylePreview(glassAppearance)
         return
     }

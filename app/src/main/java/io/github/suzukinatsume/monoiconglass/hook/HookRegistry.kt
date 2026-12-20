@@ -29,8 +29,7 @@ object HookRegistry {
 
     internal fun configure(packageName: String) {
         entries.clear()
-        val catalog = expectedPoints(packageName)
-        catalog.forEach { entries[it.name] = it }
+        expectedPoints(packageName).forEach { entries[it.name] = it }
     }
 
     internal fun skipPending(reason: String) {
@@ -84,7 +83,6 @@ object HookRegistry {
 
     /** Shared static description only; reading this never touches the process-local installation map. */
     internal fun expectedPoints(packageName: String): List<HookEntry> = when (packageName) {
-        "com.miui.home" -> launcherPoints() + debugPoints()
         "com.android.systemui" -> systemUiPoints()
         else -> emptyList()
     }
@@ -150,30 +148,6 @@ object HookRegistry {
     private fun point(id: String, member: String, required: Boolean = false, group: String = id) =
         HookEntry(id, group, member, required)
 
-    private fun launcherPoints(): List<HookEntry> = listOf(
-        point("DiagnosticsPublisher", "android.app.Application#attach(android.content.Context)"),
-        point("DesktopIcon", "com.miui.home.launcher.ShortcutIcon#setIconDrawable(android.graphics.drawable.Drawable,android.graphics.Bitmap)", true),
-        point("FolderPreview", "com.miui.home.folder.FolderPreviewIconView#refreshIconDrawable(android.graphics.drawable.Drawable)", true),
-        point("RawIconProvider", "com.miui.home.icon.IconProvider#getActivityIcon(android.content.pm.LauncherActivityInfo)", true),
-        point("SmallFolder", "com.miui.home.folder.FolderIconPreviewContainer1X1\$PreviewIconView#refreshIconDrawable(android.graphics.drawable.Drawable)", true),
-        point("FolderIdentity", "com.miui.home.folder.BaseFolderIconPreviewContainer2X2#setViewDrawable(com.miui.home.data.IShortcutInfo,com.miui.home.folder.FolderPreviewIconView,android.graphics.drawable.Drawable)", true),
-        point("FolderIdentity1x1", "com.miui.home.folder.FolderIconPreviewContainer1X1#loadItemIcons\$lambda\$0(com.miui.home.data.IShortcutInfo,com.miui.home.folder.FolderIconPreviewContainer1X1,int,android.graphics.drawable.Drawable)"),
-        point("ResetBackAnim", "com.miui.home.launcher.ShortcutIcon#resetBackAnim()", true),
-        point("DrawableToBitmap", "com.miui.home.launcher.anim.util.FloatingIconAnimHelper#drawableToBitmap(android.graphics.drawable.Drawable,int,int)"),
-        point("DrawBackgroundUniform", "com.miui.home.launcher.anim.util.FloatingIconAnimHelper#drawBackground(android.graphics.Canvas,android.graphics.Path,android.widget.FrameLayout\$LayoutParams,int)"),
-        point("LayerIconClamp", "com.miui.home.recents.views.FloatingIconLayer2#getMIsClamp()", true),
-        point("FillDrawableSkipJni", "com.miui.home.recents.views.FloatingIconUtils\$Companion#fillDrawable(android.graphics.drawable.Drawable,boolean,int,int,boolean,boolean,int)", true),
-        point("LargeIconRoundedDrawable", "com.miui.home.launcher.bigicon.BigShortcutIcon#roundedIcon(android.graphics.drawable.Drawable)", group = "LargeIconGeometry"),
-        point("LargeIconUninstallDrawable", "com.miui.home.launcher.ShortcutIcon#roundedBigIcon(android.graphics.drawable.Drawable,com.miui.home.launcher.ShortcutInfo,float)", group = "LargeIconGeometry"),
-        point("CircleIconConfig", "miui.content.res.IconCustomizer#ensureIconConfigLoaded()"),
-        point("CircleIconMaskValue", "miui.content.res.IconCustomizer#getConfigIconMaskValue()"),
-        point("CircleIconThemeMask", "miui.content.res.IconCustomizer#getRawIcon(java.lang.String)"),
-        point("CircleIconComposeInset", "miui.content.res.IconCustomizer#composeIconForDefaultIcon(miui.content.res.IconCustomizer\$IconConfig,android.graphics.Bitmap)"),
-        point("RecentsInvalidate", "com.android.systemui.shared.recents.model.IconLoader#getAndInvalidateIfModified(com.android.systemui.shared.recents.model.Task\$TaskKey,android.app.ActivityManager\$TaskDescription,android.content.res.Resources,boolean)", group = "RecentsIcon"),
-        point("RecentsGetIcon", "com.android.systemui.shared.recents.model.IconLoader#getIcon(com.android.systemui.shared.recents.model.Task\$TaskKey,android.app.ActivityManager\$TaskDescription)", group = "RecentsIcon"),
-        point("RecentsCachePut", "com.android.systemui.shared.recents.model.TaskKeyLruCache#put(com.android.systemui.shared.recents.model.Task\$TaskKey,java.lang.Object)", group = "RecentsIcon"),
-    )
-
     private fun systemUiPoints(): List<HookEntry> = listOf(
         point("DiagnosticsPublisher", "android.app.Application#attach(android.content.Context)"),
         point("HyperOs4SystemEvents", "android.app.Application#attach(android.content.Context)"),
@@ -182,15 +156,6 @@ object HookRegistry {
         point("SystemUiStyleDrawable", "miui.content.res.IconCustomizer#generateIconStyleDrawable(android.graphics.drawable.Drawable)", group = "SystemUiStyledIconGuard"),
         point("SystemUiStyleDrawableBoolean", "miui.content.res.IconCustomizer#generateIconStyleDrawable(android.graphics.drawable.Drawable,boolean)", group = "SystemUiStyledIconGuard"),
     )
-
-    private fun debugPoints(): List<HookEntry> = listOf(
-        point("Debug/getMonochrome", "com.miui.home.icon.MonochromeUtils#getMonochrome(android.graphics.drawable.AdaptiveIconDrawable)"),
-        point("Debug/isSupportMonochrome", "com.miui.home.icon.MonochromeUtils#isSupportMonochrome()"),
-        point("Debug/isMonoEnable", "com.miui.home.icon.MonochromeUtils#isMonoEnable()"),
-        point("Debug/getColor", "com.miui.home.icon.MonochromeUtils#getColor()"),
-    ).map { entry ->
-        if (DebugHooks.ENABLED) entry else entry.copy(status = Status.SKIPPED, detail = "Diagnostic hooks disabled in this build")
-    }
 
     private const val TAG = "MonoIcon.Hook"
 }

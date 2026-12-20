@@ -2,11 +2,9 @@ package io.github.suzukinatsume.monoiconglass.ui
 
 import android.content.Context
 import android.content.Intent
-import io.github.suzukinatsume.monoiconglass.hook.HyperOs4Environment
 import io.github.suzukinatsume.monoiconglass.logging.loge
 import io.github.suzukinatsume.monoiconglass.logging.logi
 import io.github.suzukinatsume.monoiconglass.logging.logw
-import io.github.suzukinatsume.monoiconglass.safety.LauncherSafety
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "MonoIcon.ScopeRestart"
@@ -26,14 +24,8 @@ fun restartScopedApps(context: Context, packages: List<String>): Boolean {
     if (scope.isEmpty()) return false
     val allowed = scope.filter { it in listOf("com.miui.home", "com.android.systemui") }
     if (allowed.size != scope.size) return false
-    val prepare = if ("com.miui.home" in scope && !HyperOs4Environment.isVersion4()) {
-        LauncherSafety.expectedRestartScript(LauncherSafety.launcherUid(context) ?: return false)
-    } else "true"
-    val killAll = scope.joinToString("\n") {
-        if (it == "com.miui.home") "killall $it || { [ -z \"${'$'}expected\" ] || rm -f \"${'$'}expected\"; exit 1; }"
-        else "killall $it || exit 1"
-    }
-    val script = "$prepare\n[ ${'$'}? -eq 0 ] || exit 1\n$killAll"
+    val killAll = scope.joinToString("\n") { "killall $it || exit 1" }
+    val script = killAll
     for (cmd in listOf(arrayOf("su", "-M", "-c", script), arrayOf("su", "-c", script))) {
         try {
             val process = ProcessBuilder(*cmd).redirectOutput(java.io.File("/dev/null"))

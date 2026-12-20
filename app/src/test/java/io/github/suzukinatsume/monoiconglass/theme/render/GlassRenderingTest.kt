@@ -107,4 +107,56 @@ class GlassRenderingTest {
             assertEquals(blank[center-24], image[center-24])
         }
     }
+
+    @Test fun parallelScratchPreservesEveryPixelAcrossIconsAndSizes() {
+        val inputs = listOf(mark(-1), mark(0xff348fe2.toInt()).copy(
+            coverage = IntArray(side * side) { if (it % side < 45) 170 else 0 }))
+        val sizes = listOf(96, 96, 136, 96)
+        fun render(index: Int) = GlassTile.render(inputs[index % 2],
+            if (index == 0) GlassMode.LIGHT else GlassMode.DARK, sizes[index], sizes[index])
+        val expected = sizes.indices.map(::render)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val futures = List(4) { worker ->
+                pool.submit {
+                    GlassTile.withScratch {
+                        val results = sizes.indices.map { (it + worker) % sizes.size }.associateWith(::render)
+                        results.forEach { (index, pixels) -> assertArrayEquals(expected[index], pixels) }
+                    }
+                }
+            }
+            futures.forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun cachedPlateAndDeclinedAccelerationMatchReference() {
+        for (mode in modes) {
+            val batch = GlassTile.Batch(mode, side * 2)
+            var calls = 0
+            batch.accelerate = { calls++; null }
+            for (sample in listOf(mark(-1), mark(0xff26789f.toInt()))) {
+                val expected = GlassTile.render(sample, mode, side, side)
+                GlassTile.withScratch(batch) {
+                    assertArrayEquals(expected, GlassTile.render(sample, mode, side, side))
+                    GlassTile.render(sample, mode, side, side + 1)
+                    GlassTile.render(sample, mode, side + 1, side + 1)
+                }
+            }
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test fun batchIsNotUsedForADifferentModeOrAfterCleanup() {
+        val source = mark(-1)
+        val batch = GlassTile.Batch(GlassMode.DARK, side * 2)
+        val pixels = IntArray(side * side) { 123 }
+        batch.accelerate = { pixels }
+        GlassTile.withScratch(batch) {
+            assertSame(pixels, GlassTile.render(source, GlassMode.DARK, side, side))
+            assertNotSame(pixels, GlassTile.render(source, GlassMode.LIGHT, side, side))
+        }
+        assertNotSame(pixels, GlassTile.render(source, GlassMode.DARK, side, side))
+    }
 }

@@ -75,6 +75,62 @@ internal object GlassTile {
         if (mode == GlassMode.LIGHT) .96f - .16f * position * position
         else .90f - .20f * position * position
 
+    internal class Plate(val mode: GlassMode, val side: Int) {
+        val pixels = IntArray(side * side)
+        val distance = FloatArray(side * side)
+        val clip = FloatArray(side * side)
+        val inks = IntArray(side) { clearInk(mode, (it + .5f) / side) }
+        val opacities = FloatArray(side) { clearOpacity(mode, (it + .5f) / side) }
+
+        init {
+            val unit = 136f / side
+            for (y in 0 until side) {
+                val dy = (min(y, side - 1 - y) + .5f) * unit
+                for (x in 0 until side) {
+                    val dx = (min(x, side - 1 - x) + .5f) * unit
+                    val i = y * side + x
+                    val e = edge(dx, dy)
+                    distance[i] = e
+                    clip[i] = (e / unit + .5f).coerceIn(0f, 1f)
+                    pixels[i] = basePixel(mode, (y + .5f) / side, dx, dy, e)
+                }
+            }
+        }
+    }
+
+    private fun basePixel(mode: GlassMode, t: Float, dx: Float, dy: Float, e: Float): Int {
+        val vertical = ((dx - dy) / 28f + .5f).coerceIn(0f, 1f)
+        val cornerFactor = (1f - abs(dx - dy) / 26f).coerceIn(0f, 1f) *
+            (1f - min(dx, dy) / 24f).coerceIn(0f, 1f)
+        return plate(mode, t, e, vertical, cornerFactor)
+    }
+
+    // A batch has exactly one mode. Keep this lazy so a cache hit allocates no plate.
+    internal class Batch(val mode: GlassMode, val side: Int = 768) {
+        val plate by lazy { Plate(mode, side) }
+        var accelerate: ((GlassMask) -> IntArray?)? = null
+    }
+
+    // Only temporary buffers belong to a synchronous worker. Always detach them
+    // from the dispatcher thread at the end of a batch.
+    private class Scratch(val batch: Batch?) {
+        var pixels = IntArray(0)
+        var field = IntArray(0)
+        var temp = IntArray(0)
+    }
+
+    private val scratch = ThreadLocal<Scratch>()
+
+    internal fun withScratch(batch: Batch? = null, render: () -> Unit) {
+        val previous = scratch.get()
+        scratch.set(Scratch(batch))
+        try {
+            render()
+        } finally {
+            if (previous == null) scratch.remove() else scratch.set(previous)
+        }
+    }
+
     fun render(source: GlassMask, mode: GlassMode, width: Int, height: Int): IntArray {
         require(mode != GlassMode.AUTO)
         val prepared = if (mode == GlassMode.COLOR_DARK && !source.colorPrepared) {
@@ -110,13 +166,25 @@ internal object GlassTile {
         if (width.toLong() * height > 420_000 || max(width, height) > 1280) {
             return raster(Sampling.fit(prepared, min(width, height)), mode, width, height)
         }
+        val batch = scratch.get()?.batch?.takeIf {
+            it.mode == mode && width == height && width * 2 == it.side
+        }
+        batch?.accelerate?.invoke(prepared)?.let { return it }
         val hi = Sampling.fit(prepared, 2 * min(width, height))
-        return Sampling.half(raster(hi, mode, width * 2, height * 2), width, height)
+        val buffer = scratch.get()?.let {
+            val count = width * height * 4
+            if (it.pixels.size != count) it.pixels = IntArray(count) else it.pixels.fill(0)
+            it.pixels
+        }
+        return Sampling.half(raster(hi, mode, width * 2, height * 2, buffer, batch?.plate), width, height)
     }
 
     // Filter coverage only. The artwork itself keeps its original antialiasing.
     internal class Rim(mask: IntArray, private val n: Int) {
-        private val field = IntArray(mask.size)
+        private val field = scratch.get()?.let {
+            if (it.field.size != mask.size) it.field = IntArray(mask.size)
+            it.field
+        } ?: IntArray(mask.size)
         private val radius = max(1, (n / 96f).roundToInt())
         private val delta = max(1, radius / 2)
         private val span = 2 * radius + 1
@@ -134,7 +202,10 @@ internal object GlassTile {
                     }
                 }
             }
-            val tmp = IntArray(mask.size)
+            val tmp = scratch.get()?.let {
+                if (it.temp.size != mask.size) it.temp = IntArray(mask.size)
+                it.temp
+            } ?: IntArray(mask.size)
             pass(mask, tmp)
             pass(tmp, field)
         }
@@ -198,11 +269,14 @@ internal object GlassTile {
         return ((density - .04f) / .18f).coerceIn(0f, 1f)
     }
 
-    private fun raster(source: GlassMask, mode: GlassMode, width: Int, height: Int): IntArray {
+    private fun raster(
+        source: GlassMask, mode: GlassMode, width: Int, height: Int, buffer: IntArray? = null,
+        cached: Plate? = null,
+    ): IntArray {
         val n = source.size
         val d = min(width, height)
         val unit = 136f / d
-        val out = IntArray(width * height)
+        val out = buffer ?: IntArray(width * height)
         val opaque = mode == GlassMode.COLOR_DARK
         val shift = max(1, n / 68)
         val step = max(1, n / 136)
@@ -210,6 +284,8 @@ internal object GlassTile {
         val texture = if (!opaque && source.darkField) shadowTexture(weights, n, step) else 0f
         val rim = if (opaque || source.fullBleed) null else Rim(weights, n)
         val colors = source.color
+        val preserveMapDetails = !opaque && source.fullBleed && source.lightField &&
+            Exposure.mapWhiteDetails(colors, n).any { it }
         fun at(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) weights[y * n + x] else 0
         fun colAt(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) colors[y * n + x] else 0
         for (y in 0 until height) {
@@ -218,12 +294,10 @@ internal object GlassTile {
             val sy = y - (height - d) / 2
             for (x in 0 until width) {
                 val dx = (min(x, width - 1 - x) + .5f) * unit
-                val e = edge(dx, dy)
+                val index = y * width + x
+                val e = cached?.distance?.get(index) ?: edge(dx, dy)
                 if (e < -unit * .5f) continue
-                val vertical = ((dx - dy) / 28f + .5f).coerceIn(0f, 1f)
-                val cornerFactor = (1f - abs(dx - dy) / 26f).coerceIn(0f, 1f) *
-                    (1f - min(dx, dy) / 24f).coerceIn(0f, 1f)
-                var pixel = plate(mode, t, e, vertical, cornerFactor)
+                var pixel = cached?.pixels?.get(index) ?: basePixel(mode, t, dx, dy, e)
                 val sx = x - (width - d) / 2
                 if (sx in 0 until n && sy in 0 until n) {
                     val i = sy * n + sx
@@ -281,22 +355,27 @@ internal object GlassTile {
                             val maxCh = maxOf(c.r(), c.g(), c.b()) / 255f
                             val yNorm = c.y() / 255f
                             val luma = when (source.kind) {
-                                ArtworkKind.FULL_BLEED -> if (source.lightField) {
-                                    // Pastel map/scene tile (Amap, Apple Maps): vivid foreground markers
-                                    // pop as bright frosted white while pastel regions and white roads recede into glass.
-                                    val vivid = ((c.chroma() - 135f) / 55f).coerceIn(0f, 1f)
-                                    val road = ((c.y() - 205f) / 40f).coerceIn(0f, 1f) *
-                                        ((35f - c.chroma()) / 25f).coerceIn(0f, 1f)
-                                    val bgGlass = .24f * (1f - road) + .06f * road
-                                    bgGlass * (1f - vivid) + .94f * vivid
-                                } else {
-                                    // Match iOS 27 Clear Light / Clear Dark: true perceptual luminance
-                                    // keeps black strokes and saturated red/blue fields dark and translucent
-                                    // while bright white glyphs and banners glow as crisp frosted glass.
+                                ArtworkKind.FULL_BLEED -> {
+                                    // Preserve the source's tonal hierarchy and bright details. Map scenes
+                                    // lift only vivid foreground tones so folded markers stay legible.
                                     val whiteness = ((c.y() - 195f) / 60f).coerceIn(0f, 1f) *
                                         ((48f - c.chroma()) / 48f).coerceIn(0f, 1f)
                                     val baseLuma = .03f + .82f * yNorm.pow(1.45f)
-                                    baseLuma * (1f - whiteness) + .96f * whiteness
+                                    val naturalLuma = baseLuma * (1f - whiteness) + .96f * whiteness
+                                    if (!source.lightField) {
+                                        naturalLuma
+                                    } else {
+                                        val vivid = ((c.chroma() - 135f) / 55f).coerceIn(0f, 1f)
+                                        val road = ((c.y() - 205f) / 40f).coerceIn(0f, 1f) *
+                                            ((35f - c.chroma()) / 25f).coerceIn(0f, 1f)
+                                        val bgGlass = .24f * (1f - road) + .06f * road
+                                        val backgroundLuma = if (preserveMapDetails) naturalLuma else bgGlass
+                                        val markerTone = .65f * yNorm + .35f * maxCh
+                                        val markerLight = ((markerTone - .38f) / .27f).coerceIn(0f, 1f).pow(1.35f)
+                                        val markerLuma = if (preserveMapDetails) .38f + .58f * markerTone
+                                            else .26f + .68f * markerLight
+                                        backgroundLuma * (1f - vivid) + markerLuma * vivid
+                                    }
                                 }
                                 ArtworkKind.COLOR_BACKPLATE -> if (source.darkGlyphOnColor) {
                                     ((160f - c.y()) / 150f).coerceIn(.55f, 1f)
@@ -327,8 +406,8 @@ internal object GlassTile {
                                 source.kind == ArtworkKind.MULTICOLOR -> luma
                                 else -> .14f + .86f * luma
                             }
-                            val ink = clearInk(mode, t)
-                            val opacity = clearOpacity(mode, t)
+                            val ink = cached?.inks?.get(y) ?: clearInk(mode, t)
+                            val opacity = cached?.opacities?.get(y) ?: clearOpacity(mode, t)
                             // On dark fields, coverage also encodes tonal distance from the
                             // background. Multiplying it by dark ink loses soft shadow detail.
                             // Exclude hard edges by fading out near solid foreground pixels.
@@ -394,7 +473,7 @@ internal object GlassTile {
                         }
                     }
                 }
-                val clip = (e / unit + .5f).coerceIn(0f, 1f)
+                val clip = cached?.clip?.get(index) ?: (e / unit + .5f).coerceIn(0f, 1f)
                 out[y * width + x] = alpha(pixel, (pixel ushr 24) * clip)
             }
         }

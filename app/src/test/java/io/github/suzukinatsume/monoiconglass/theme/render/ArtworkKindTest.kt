@@ -771,4 +771,128 @@ class ArtworkKindTest {
         val mask = requireNotNull(GlassMask.analyze(pixels, n))
         assertEquals(ArtworkKind.FULL_BLEED, mask.kind)
     }
+
+    @Test fun darkMapNeutralRoadsStayDarkerThanGrayFields() {
+        val n = 100
+        val pixels = IntArray(n * n) { i ->
+            val x = i % n; val y = i / n
+            if (x in 48..52 || y in 48..52) -1 else rgb(235, 242, 242)
+        }
+        val out = Exposure.forDarkMapBackground(pixels, n)
+        val grayField = out[25 * n + 25]
+        val whiteRoad = out[50 * n + 50]
+        org.junit.Assert.assertTrue("gray=${grayField.toUInt().toString(16)} road=${whiteRoad.toUInt().toString(16)}",
+            whiteRoad.y() + 12 < grayField.y())
+        org.junit.Assert.assertTrue("gray field Y=${grayField.y()}", grayField.y() < 100)
+    }
+
+    @Test fun mapScenePreservesVividFacetContrast() {
+        val n = 100
+        val pixels = IntArray(n * n) { i ->
+            val x = i % n; val y = i / n
+            when {
+                x in 30..49 && y in 35..75 -> rgb(25, 55, 190)
+                x in 50..75 && y in 35..75 -> rgb(60, 150, 255)
+                x < n / 2 && y < n / 2 -> rgb(190, 240, 180)
+                x >= n / 2 && y < n / 2 -> rgb(230, 240, 240)
+                x < n / 2 -> rgb(245, 245, 245)
+                else -> rgb(160, 230, 240)
+            }
+        }
+        val mask = mapScene(pixels, n)
+        val out = GlassTile.render(mask, GlassMode.LIGHT, n, n)
+        val genericOut = GlassTile.render(mask.copy(lightField = false), GlassMode.LIGHT, n, n)
+        val opaqueOut = GlassTile.render(mask, GlassMode.COLOR_DARK, n, n)
+        val darkFacet = out[55 * n + 40]
+        val brightFacet = out[55 * n + 65]
+        val genericBrightFacet = genericOut[55 * n + 65]
+        val mapBackground = out[25 * n + 25]
+        org.junit.Assert.assertTrue("dark facet alpha=${darkFacet ushr 24}, bright facet alpha=${brightFacet ushr 24}",
+            (darkFacet ushr 24) + 40 < (brightFacet ushr 24))
+        org.junit.Assert.assertTrue("hybrid alpha=${brightFacet ushr 24}, generic alpha=${genericBrightFacet ushr 24}",
+            (brightFacet ushr 24) > (genericBrightFacet ushr 24) + 20)
+        org.junit.Assert.assertTrue("map background alpha=${mapBackground ushr 24}",
+            (mapBackground ushr 24) < 120)
+        org.junit.Assert.assertTrue("opaque marker should be lifted above the source blue",
+            opaqueOut[55 * n + 65].y() > pixels[55 * n + 65].y() + 15)
+    }
+
+    @Test fun mapSceneRulesGeneralizeAcrossMarkerHues() {
+        val n = 100
+        val markers = listOf(
+            rgb(25, 55, 190) to rgb(60, 150, 255),
+            rgb(25, 190, 55) to rgb(60, 255, 150),
+            rgb(190, 25, 55) to rgb(255, 150, 60),
+        )
+        for ((darkMarker, brightMarker) in markers) {
+            val pixels = IntArray(n * n) { i ->
+                val x = i % n; val y = i / n
+                when {
+                    x in 30..49 && y in 35..75 -> darkMarker
+                    x in 50..75 && y in 35..75 -> brightMarker
+                    x < n / 2 && y < n / 2 -> rgb(190, 240, 180)
+                    x >= n / 2 && y < n / 2 -> rgb(230, 240, 240)
+                    x < n / 2 -> rgb(245, 245, 245)
+                    else -> rgb(160, 230, 240)
+                }
+            }
+            val mask = mapScene(pixels, n)
+            for (mode in listOf(GlassMode.LIGHT, GlassMode.DARK)) {
+                val out = GlassTile.render(mask, mode, n, n)
+                val darkFacet = out[55 * n + 40] ushr 24
+                val brightFacet = out[55 * n + 65] ushr 24
+                val background = out[25 * n + 25] ushr 24
+                org.junit.Assert.assertTrue("mode=$mode dark=$darkFacet bright=$brightFacet",
+                    darkFacet + 40 < brightFacet)
+                val backgroundLimit = if (mode == GlassMode.LIGHT) 120 else 170
+                org.junit.Assert.assertTrue("mode=$mode background=$background", background < backgroundLimit)
+            }
+            val opaque = GlassTile.render(mask, GlassMode.COLOR_DARK, n, n)
+            val renderedMarker = opaque[55 * n + 65]
+            org.junit.Assert.assertTrue("marker=${renderedMarker.toUInt().toString(16)}",
+                minOf(renderedMarker.r(), renderedMarker.g(), renderedMarker.b()) >
+                    minOf(brightMarker.r(), brightMarker.g(), brightMarker.b()) + 15)
+        }
+    }
+
+    @Test fun appleMapMarkerKeepsWhiteDetailAndRoadsVisible() {
+        val n = 100
+        val pixels = IntArray(n * n) { i ->
+            val x = i % n; val y = i / n
+            val dx = x - 50; val dy = y - 50
+            when {
+                x in 49..50 && y in 35..60 -> -1
+                dx * dx + dy * dy < 22 * 22 -> rgb(0, 130, 245)
+                x in 8..11 -> -1
+                x < n / 2 && y < n / 2 -> rgb(190, 240, 180)
+                x >= n / 2 && y < n / 2 -> rgb(230, 240, 240)
+                x < n / 2 -> rgb(245, 245, 245)
+                else -> rgb(160, 230, 240)
+            }
+        }
+        val out = GlassTile.render(mapScene(pixels, n), GlassMode.DARK, n, n)
+        val opaqueOut = GlassTile.render(mapScene(pixels, n), GlassMode.COLOR_DARK, n, n)
+        val whiteDetail = out[50 * n + 50]
+        val blueMarker = out[50 * n + 40]
+        val whiteRoad = out[80 * n + 10]
+        val opaqueDetail = opaqueOut[50 * n + 50]
+        val opaqueRoad = opaqueOut[80 * n + 10]
+        org.junit.Assert.assertTrue("detail alpha=${whiteDetail ushr 24}, marker alpha=${blueMarker ushr 24}",
+            (whiteDetail ushr 24) > (blueMarker ushr 24) + 10)
+        org.junit.Assert.assertTrue("road alpha=${whiteRoad ushr 24}, marker alpha=${blueMarker ushr 24}",
+            (whiteRoad ushr 24) > (blueMarker ushr 24) + 10)
+        org.junit.Assert.assertTrue("detail alpha=${whiteDetail ushr 24}, road alpha=${whiteRoad ushr 24}",
+            kotlin.math.abs((whiteDetail ushr 24) - (whiteRoad ushr 24)) < 25)
+        org.junit.Assert.assertTrue("opaque detail Y=${opaqueDetail.y()}", opaqueDetail.y() > 180)
+        org.junit.Assert.assertTrue("opaque road Y=${opaqueRoad.y()}", opaqueRoad.y() < 120)
+        org.junit.Assert.assertTrue("opaque detail Y=${opaqueDetail.y()}, road Y=${opaqueRoad.y()}",
+            opaqueDetail.y() > opaqueRoad.y() + 80)
+    }
+
+    private fun mapScene(pixels: IntArray, n: Int) = GlassMask(
+        n, pixels, IntArray(n * n) { 255 }, pixels,
+        coloredField = false, darkField = false, multicolor = true,
+        retainField = false, invertDark = false, toneScale = 1f,
+        continuousTone = true, fullBleed = true, sparseSource = false, lightField = true,
+    )
 }

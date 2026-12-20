@@ -65,8 +65,8 @@ interface IconTheme {
      * [extractColors]. The color pair comes from the Monet wallpaper
      * palette via [PixelMonetColorEngine] — globally uniform across all
      * icons (matching Pixel Launcher behavior). Themes that need per-app
-     * colors (future / custom themes) can override this method and
-     * re-add IconColorCache lookup.
+     * colors (future / custom themes) can override this method and add a
+     * per-app color lookup.
      */
     fun generateIcon(
         drawable: Drawable,

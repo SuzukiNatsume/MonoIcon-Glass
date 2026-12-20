@@ -15,14 +15,10 @@ import io.github.suzukinatsume.monoiconglass.ui.settings.UiPreferences
  * Process entry point for the MonoIcon settings UI (Phase 14).
  *
  * Exists so logging is running before any Activity, Service or Compose code
- * touches it. Without this the first entries a user would want — configuration
- * load, the Activity coming up — would be produced before there was anywhere
- * to put them.
- *
- * The launcher and SystemUI processes never see this class: LSPosed loads the
- * module APK into them directly, without going through [Application]. Those
- * processes get the in-memory half of [LogStore] and nothing else, which is
- * all they can meaningfully use.
+ * touches it. The SystemUI process never sees this class: LSPosed loads the
+ * module APK into it directly, without going through [Application]. That
+ * process gets the in-memory half of [LogStore] and nothing else, which is
+ * all it can meaningfully use.
  */
 class MonoIconApplication : Application() {
 

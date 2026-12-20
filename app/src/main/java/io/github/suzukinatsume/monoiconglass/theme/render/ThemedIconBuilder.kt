@@ -8,11 +8,10 @@ import io.github.suzukinatsume.monoiconglass.theme.IconContext
 import io.github.suzukinatsume.monoiconglass.theme.ThemeManager
 
 /**
- * The single place where a themed icon drawable is produced (Phase 10).
+ * The single place where a Material themed icon drawable is produced.
  *
- * Desktop icons (Hook 5) and HyperOS recents task icons (Hook 11) both call
- * [build], so both surfaces share the mask/colour caches and render
- * identically — including the shared corner-radius and whole-icon size controls.
+ * HyperOS 4 notification icons and theme exports share this mask/colour
+ * pipeline, including corner-radius and whole-icon size controls.
  *
  * Generation is split in two so callers that see the same component
  * repeatedly (the launcher rebinds every icon on each drawer scroll) can cache

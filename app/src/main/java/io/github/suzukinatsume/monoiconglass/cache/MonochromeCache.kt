@@ -18,9 +18,8 @@ private const val TAG = "MonoIcon.MonoCache"
  * instances. Drawable objects may carry state and should not be blindly
  * shared; the caller wraps the cached bitmap each time.
  *
- * Identity resolution (package/component name) is done in the identity
- * layer ([io.github.suzukinatsume.monoiconglass.identity.IdentityResolver]) and passed in
- * as [identity].
+ * Identity resolution (package/component name) is completed by the caller and
+ * passed in as [identity].
  *
  * Fingerprint is computed from the **key bitmap** via **FNV-1a 32-bit** —
  * the source render (or the generated mask itself) that drives generation.

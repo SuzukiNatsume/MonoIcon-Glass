@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import io.github.suzukinatsume.monoiconglass.cache.CacheManager
 import io.github.suzukinatsume.monoiconglass.theme.color.dynamic.IconColorEngineId
-import io.github.suzukinatsume.monoiconglass.theme.mask.MiuiIconShapeCompat
 import io.github.suzukinatsume.monoiconglass.theme.render.IconShape
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperColorMode
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
@@ -27,31 +26,29 @@ import kotlin.math.roundToInt
  *
  * ## Process model
  * The settings UI runs in the module's own process; the hooks run inside the
- * HyperOS launcher process. Both sides access the same remote preferences
+ * HyperOS SystemUI process. Both sides access the same remote preferences
  * managed by the LSPosed framework:
  *
  * - **UI process**: [init] registers an [XposedServiceHelper] listener.
  *   When the framework delivers the binder (SEND_BINDER), [setEnabled]
  *   writes through `service.getRemotePreferences(...).edit()`.
- * - **Launcher process**: [initForHooks] reads via
+ * - **SystemUI process**: [initForHooks] reads via
  *   [XposedInterface.getRemotePreferences] — the framework provides a
  *   read-only view of the same store.
  *
  * ## Hot-path strategy
- * [isEnabled] is called on every hook invocation. The launcher side caches
+ * [isEnabled] is called on every hook invocation. The SystemUI side caches
  * the value in an [AtomicBoolean] and refreshes at most once per
  * [REFRESH_INTERVAL_MS]. A settings change takes effect within one refresh
- * interval — no launcher restart required.
+ * interval — no SystemUI restart required.
  *
- * Ordinary preference failures retain the default; the startup safety latch
- * always takes precedence over the master switch.
+ * Ordinary preference failures retain the default.
  */
 object ConfigManager {
 
     private const val TAG = "MonoIcon.Config"
     private const val PREFS_NAME = "monoicon_config"
     private const val KEY_ENABLED = "enabled"
-    private const val KEY_SAFETY_BLOCKED = "safety_blocked"
     private const val KEY_THEME_ID = "theme_id"
     internal const val KEY_GLASS = "glass_mode"
     internal const val KEY_ICON_SCHEME = "icon_scheme"
@@ -74,7 +71,7 @@ object ConfigManager {
     private const val KEY_LANGUAGE = "ui_language"
     private const val KEY_PENDING_REMOTE = "pending_remote_keys"
     private val uiKeys = setOf(
-        KEY_ENABLED, KEY_SAFETY_BLOCKED, KEY_THEME_ID, KEY_VARIANT_ID, KEY_GLASS, KEY_ICON_SCHEME,
+        KEY_ENABLED, KEY_THEME_ID, KEY_VARIANT_ID, KEY_GLASS, KEY_ICON_SCHEME,
         KEY_CIRCLE_ICONS, KEY_NOTIFICATION_ICONS, KEY_LANGUAGE,
         KEY_COLOR_ENGINE_ID, KEY_WALLPAPER_COLOR_MODE,
         KEY_ICON_ROUNDNESS, KEY_ICON_SIZE, KEY_GENERATED_ICON_BORDER,
@@ -84,7 +81,7 @@ object ConfigManager {
     /** Language ids: system default / Simplified Chinese / English. */
     private const val LANGUAGE_SYSTEM = "system"
 
-    /** Launcher-side refresh cadence (ms). */
+    /** SystemUI-side refresh cadence (ms). */
     private const val REFRESH_INTERVAL_MS = 1_000L
 
     // ── UI process side (module's own process) ────────────────────────
@@ -406,27 +403,16 @@ object ConfigManager {
 
     fun setForceIconSync(enabled: Boolean) = writeUiPreference(KEY_FORCE_ICON_SYNC, enabled)
 
-    fun isEnabledFromUi(): Boolean = !isSafetyBlockedFromUi() && readUiBoolean(KEY_ENABLED, true)
-
-    fun isSafetyBlockedFromUi(): Boolean = readUiBoolean(KEY_SAFETY_BLOCKED, false)
-
-    /** Only the safety bridge clears this after committing an explicit retry token. */
-    internal fun setSafetyBlocked(blocked: Boolean) {
-        writeUiPreference(KEY_SAFETY_BLOCKED, blocked)
-        if (blocked) setEnabled(false)
-    }
+    fun isEnabledFromUi(): Boolean = readUiBoolean(KEY_ENABLED, true)
 
     /** Writes the toggle via the framework remote preferences. Falls back to module shared prefs. */
     fun setEnabled(enabled: Boolean) = writeUiPreference(KEY_ENABLED, enabled)
 
-    // ── Launcher (hook) process side ──────────────────────────────────
+    // ── SystemUI (hook) process side ──────────────────────────────────
 
     @Volatile
     private var remotePrefsProvider: (() -> SharedPreferences?)? = null
     private val cachedEnabled = AtomicBoolean(true)
-    private val hookSafetyBlocked = AtomicBoolean(false)
-
-    internal fun disableForHooks() { hookSafetyBlocked.set(true) }
     private val lastRefreshMs = AtomicLong(0L)
 
     private val hookWallpaperColorSettingsLock = Any()
@@ -498,7 +484,6 @@ object ConfigManager {
      * once per [REFRESH_INTERVAL_MS]. Pure memory read on the fast path.
      */
     fun isEnabled(): Boolean {
-        if (hookSafetyBlocked.get()) return false
         if (remotePrefsProvider == null) return isEnabledFromUi()
         if (claimRefresh(lastRefreshMs)) {
             cachedEnabled.set(readRemote())
@@ -520,16 +505,14 @@ object ConfigManager {
     }
 
     private fun readRemote(): Boolean = try {
-        remotePrefsProvider?.invoke()?.let {
-            !it.getBoolean(KEY_SAFETY_BLOCKED, false) && it.getBoolean(KEY_ENABLED, true)
-        } ?: cachedEnabled.get()
+        remotePrefsProvider?.invoke()?.getBoolean(KEY_ENABLED, true) ?: cachedEnabled.get()
     } catch (t: Throwable) {
         cachedEnabled.get()
     }
 
     // ── Theme ID (Phase 5) ─────────────────────────────────────────────
 
-    /** Launcher side: reads the persisted theme ID (defaults to pixel_default). */
+    /** SystemUI side: reads the persisted theme ID (defaults to pixel_default). */
     fun getThemeId(): String = try {
         val provider = remotePrefsProvider
         if (provider == null) getThemeIdFromUi()
@@ -546,7 +529,7 @@ object ConfigManager {
 
     // ── Material Dynamic Color Variant ────────────────────────────────
 
-    /** Launcher side: reads the selected Google 2025 Variant. */
+    /** SystemUI side: reads the selected Google 2025 Variant. */
     fun getVariantId(): String = try {
         val provider = remotePrefsProvider
         if (provider == null) getVariantIdFromUi()
@@ -737,22 +720,14 @@ object ConfigManager {
         if (settings != cachedIconSourceSettings) {
             cachedIconSourceSettings = settings
             runCatching { CacheManager.clearAll() }
-            runCatching { MiuiIconShapeCompat.invalidateMiuiCaches() }
         }
     }
 
     // ── Circle icon shape toggle (Phase 9) ────────────────────────────
 
     /**
-     * Launcher side: whether icons are rendered with the circular silhouette
-     * (MIUI `IconCustomizer` config hijack + MonoIcon drawable clip), without
-     * installing an MTZ theme.
-     *
-     * Refresh cadence matches [isEnabled]. On a flip, MIUI's own icon caches
-     * are cleared (which also resets the parsed `IconConfig`, so the next
-     * composition picks up the new mask) together with MonoIcon's caches.
-     * Icons already rendered keep their old shape until the launcher rebinds
-     * them — the settings UI therefore shows the restart hint.
+     * SystemUI-side icon geometry. Preference changes invalidate the shared
+     * Material caches before the next icon is rendered.
      */
     private fun refreshIconAppearance() {
         if (remotePrefsProvider == null) return
@@ -766,7 +741,6 @@ object ConfigManager {
             if (changed) {
                 try {
                     CacheManager.clearAll()
-                    MiuiIconShapeCompat.invalidateMiuiCaches()
                     android.util.Log.i(TAG, "icon roundness=$roundness size=$size → icon caches cleared")
                 } catch (t: Throwable) {
                     android.util.Log.w(TAG, "cache clear after geometry change failed: ${t.message}")
@@ -818,7 +792,6 @@ object ConfigManager {
         val value = readRemoteGeneratedIconBorder()
         if (cachedGeneratedIconBorder.getAndSet(value) != value) {
             runCatching { CacheManager.clearAll() }
-            runCatching { MiuiIconShapeCompat.invalidateMiuiCaches() }
         }
     }
 
@@ -861,7 +834,6 @@ object ConfigManager {
         val changed = roundnessChanged || followChanged
         if (changed) {
             runCatching { CacheManager.clearAll() }
-            runCatching { MiuiIconShapeCompat.invalidateMiuiCaches() }
         }
     }
 

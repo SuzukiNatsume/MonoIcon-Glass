@@ -47,7 +47,6 @@ class ConfigManagerRefreshInstrumentedTest {
     )
     private val cachedDefaults = mapOf(
         "cachedEnabled" to true,
-        "hookSafetyBlocked" to false,
         "cachedCircleIconsEnabled" to false,
         "cachedGeneratedArtworkFollowIconRoundness" to false,
     )
@@ -209,22 +208,8 @@ class ConfigManagerRefreshInstrumentedTest {
     }
 
     @Test
-    fun safetyLatchOverridesEnabledPreferencesAndCacheRefresh() {
-        values["enabled"] = true
-        values["safety_blocked"] = true
-        expire("lastRefreshMs")
-        assertFalse(ConfigManager.isEnabled())
-        values["safety_blocked"] = false
-        expire("lastRefreshMs")
-        assertTrue(ConfigManager.isEnabled())
-        ConfigManager.disableForHooks()
-        expire("lastRefreshMs")
-        assertFalse("a blocked process requires a new process, not a preference refresh", ConfigManager.isEnabled())
-    }
-
-    @Test
-    fun remoteFailureRetainsPreviouslyObservedSafetyDisable() {
-        values["safety_blocked"] = true
+    fun remoteFailureRetainsPreviouslyObservedDisable() {
+        values["enabled"] = false
         assertFalse(ConfigManager.isEnabled())
         val unavailable: () -> SharedPreferences? = { error("Binder unavailable") }
         field("remotePrefsProvider").set(null, unavailable)

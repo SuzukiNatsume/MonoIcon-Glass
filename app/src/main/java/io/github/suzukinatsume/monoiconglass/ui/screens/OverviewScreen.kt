@@ -64,13 +64,11 @@ import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.hook.HyperOs4Environment
 import io.github.suzukinatsume.monoiconglass.hook.HyperOs4ThemeSync
 import io.github.suzukinatsume.monoiconglass.logging.logi
-import io.github.suzukinatsume.monoiconglass.safety.LauncherSafety
 import io.github.suzukinatsume.monoiconglass.ui.LocalStrings
 import io.github.suzukinatsume.monoiconglass.ui.XposedState
 import io.github.suzukinatsume.monoiconglass.ui.formatVersion
 import io.github.suzukinatsume.monoiconglass.ui.UiLanguage
 import io.github.suzukinatsume.monoiconglass.ui.uiLanguage
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -106,18 +104,14 @@ fun OverviewScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var status by remember { mutableStateOf(XposedState.UNAVAILABLE) }
     var enabled by remember { mutableStateOf(ConfigManager.isEnabledFromUi()) }
-    var safetyBlocked by remember { mutableStateOf(ConfigManager.isSafetyBlockedFromUi()) }
-    var safetyBusy by remember { mutableStateOf(false) }
-    var safetyError by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     var restartHint by rememberSaveable { mutableStateOf(false) }
     val language = strings.uiLanguage
-    val systemTheme = HyperOs4Environment.isVersion4()
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         val listener: (String?) -> Unit = {
             scope.launch {
                 enabled = ConfigManager.isEnabledFromUi()
-                safetyBlocked = ConfigManager.isSafetyBlockedFromUi()
             }
         }
         ConfigManager.addOnConfigChangedListener(listener)
@@ -130,11 +124,8 @@ fun OverviewScreen(
         if (!isActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             enabled = ConfigManager.isEnabledFromUi()
-            safetyBlocked = ConfigManager.isSafetyBlockedFromUi()
             launch {
-                if (systemTheme) {
-                    themeArchiveAvailable = withContext(Dispatchers.IO) { HyperOs4Environment.isSupported(context) }
-                }
+                themeArchiveAvailable = withContext(Dispatchers.IO) { HyperOs4Environment.isSupported(context) }
                 systemInfo = withContext(Dispatchers.IO) { HomeSystemInfo.load(context.packageManager) }
             }
             ConfigManager.serviceState.collectLatest { service ->
@@ -157,19 +148,7 @@ fun OverviewScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             SwitchPreference(
                 title = strings.masterSwitch,
-                summary = if (safetyBlocked && systemTheme) {
-                    language.pick(
-                        "启动保护曾停用模块。重新开启后将同步系统主题图标。",
-                        "起動保護によって SukaIcon が無効になっていました。有効にするとシステムテーマのアイコンを同期します。",
-                        "Startup protection previously disabled SukaIcon. Turn it on to sync theme icons.",
-                    )
-                } else if (safetyBlocked) {
-                    language.pick(
-                        "安全模式已自动停用模块：检测到桌面短命重启。重新开启主开关并重启作用域可重试。",
-                        "セーフモードにより、ランチャーの短時間での再起動を検出したためモジュールが自動的に無効になりました。マスタースイッチを有効にしてスコープを再起動すると、再試行できます。",
-                        "Safety mode disabled the module after an early launcher restart. Enable the master switch and restart the scope to retry.",
-                    )
-                } else strings.masterSwitchSummary,
+                summary = strings.masterSwitchSummary,
                 startAction = {
                     Icon(
                         Icons.Rounded.PowerSettingsNew,
@@ -179,62 +158,33 @@ fun OverviewScreen(
                     )
                 },
                 checked = enabled,
-                enabled = !safetyBusy,
+                enabled = !switching,
                 onCheckedChange = { value ->
-                    safetyBusy = true
-                    safetyError = false
+                    switching = true
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) {
-                                if (value) LauncherSafety.enable(context) else ConfigManager.setEnabled(false)
-                            }
+                            withContext(Dispatchers.IO) { ConfigManager.setEnabled(value) }
                             restartHint = true
                             logi("MonoIcon.Home", "master switch=$value")
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            safetyError = true
                         } finally {
                             enabled = ConfigManager.isEnabledFromUi()
-                            safetyBlocked = ConfigManager.isSafetyBlockedFromUi()
-                            safetyBusy = false
+                            switching = false
                         }
                     }
                 },
             )
-            if (!systemTheme) Text(
-                text = language.pick(
-                    "启动保护始终开启：启用后桌面未能存活 30 秒，将在下次启动时自动停用模块。",
-                    "起動保護は常に有効です。有効化後 30 秒以内にランチャーが終了した場合、次回起動時にモジュールが自動的に無効になります。",
-                    "Startup protection is always on: if the launcher exits within 30 seconds of activation, the module is disabled on the next start.",
-                ),
-                style = MiuixTheme.textStyles.footnote1,
-                color = colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            )
-            if (safetyError) Text(
-                text = language.pick(
-                    "无法安全恢复，请授予 SukaIcon root 权限后重试。",
-                    "安全に復旧できません。SukaIcon に root 権限を付与してから、もう一度お試しください。",
-                    "Unable to retry safely. Grant SukaIcon root access and try again.",
-                ),
-                color = colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
-            )
             if (restartHint) Text(
-                text = if (systemTheme) {
-                    language.pick(
-                        "桌面主题图标将自动同步。如果通知图标未更新，请重启系统界面。",
-                        "ランチャーのテーマアイコンは自動的に同期されます。通知アイコンが更新されない場合は、System UI を再起動してください。",
-                        "Launcher theme icons sync automatically. Restart System UI if notification icons have not updated.",
-                    )
-                } else strings.restartHint,
+                text = language.pick(
+                    "桌面主题图标将自动同步。如果通知图标未更新，请重启系统界面。",
+                    "ランチャーのテーマアイコンは自動的に同期されます。通知アイコンが更新されない場合は、System UI を再起動してください。",
+                    "Launcher theme icons sync automatically. Restart System UI if notification icons have not updated.",
+                ),
                 style = MiuixTheme.textStyles.footnote1,
                 color = colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
             )
             if (themeArchiveAvailable) {
-                LauncherIconRefreshPreference(enabled, safetyBusy, labels)
+                LauncherIconRefreshPreference(enabled, switching, labels)
             }
         }
         SystemInfoCards(systemInfo, status.frameworkVersion, labels)

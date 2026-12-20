@@ -1,6 +1,7 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -11,7 +12,9 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeIconZip
 import io.github.suzukinatsume.monoiconglass.theme.mask.MaskStrategy
 import io.github.suzukinatsume.monoiconglass.theme.mask.PackageIconEligibility
 import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
+import io.github.suzukinatsume.monoiconglass.theme.render.GlassCompute
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
+import io.github.suzukinatsume.monoiconglass.theme.render.GlassTile
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -19,6 +22,12 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 internal object HyperOs4ThemeRenderer {
     private const val MATERIAL_SIZE = 192
@@ -58,102 +67,146 @@ internal object HyperOs4ThemeRenderer {
         val cache = ThemePngCache(File(context.cacheDir, cacheName), batchDir)
         val dynamicDir = File(batchDir, "dynamic")
         val output = mutableMapOf<String, Map<String, File>>()
-        var firstSourceFailure: IOException? = null
+        val firstSourceFailure = AtomicReference<IOException?>()
+        fun renderPackage(pkg: String, activities: List<ActivityInfo>): Map<String, File>? {
+            if (!isCurrent()) return null
+            if (activities.isEmpty()) {
+                cache.retain(pkg, emptySet())
+                return emptyMap()
+            }
+            val app = activities.first().applicationInfo
+            val apk = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+            val appearance = settings.appearance(pkg)
+            val usesPerfectIcons = glassMode == null && IconSource.PERFECT_ICONS in appearance.sourceChain.enabled &&
+                PerfectIcons.isSupported(context, pkg)
+            val perfectRevision = PerfectIcons.UPSTREAM_COMMIT.takeIf { usesPerfectIcons && pkg in perfectPackages }.orEmpty()
+            val stamp = if (glassMode == null) {
+                apkStamp(environment, appearance, apk.longVersionCode, apk.lastUpdateTime,
+                    app.publicSourceDir, app.splitPublicSourceDirs)
+            } else apkStamp(environment, apk.longVersionCode, apk.lastUpdateTime,
+                app.publicSourceDir, app.splitPublicSourceDirs)
+            val main = pm.getLaunchIntentForPackage(pkg)?.component?.className
+            val icons = lazy { HyperOs4ApkIcons(context, app, settings.configuration) }
+            val byActivity = linkedMapOf<String, File>()
+            val keep = mutableSetOf<String>()
+            fun renderPng(
+                identity: String, key: String, packageDefault: Boolean, perfectOnly: Boolean = false,
+                recover: () -> Drawable? = { null },
+                load: () -> Drawable,
+            ): File? {
+                val retryPerfect = packageDefault && usesPerfectIcons && perfectRevision.isEmpty()
+                return cache.png(pkg, key, force = packages != null || retryPerfect) { file ->
+                    val raw = try {
+                        load()
+                    } catch (failure: Exception) {
+                        val reason = "Could not load the APK icon for $identity"
+                        firstSourceFailure.compareAndSet(null, IOException(reason, failure))
+                        logw(TAG, "$reason: ${failure.message ?: failure.javaClass.simpleName}")
+                        runCatching(recover).getOrNull()
+                    }
+                    val drawable = if (glassMode != null) {
+                        settings.buildGlass(raw, iconSize) {
+                            runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(pkg.substringAfterLast('.'))
+                        }
+                    } else {
+                        val themed = settings.build(context, raw, identity, packageDefault, iconSize)
+                        if (perfectOnly && themed?.source != MaskStrategy.SOURCE_PERFECT_ICONS) return@png false
+                        themed?.drawable ?: raw ?: return@png false
+                    }
+                    try {
+                        drawable.writeHyperOsPng(file, iconSize, iconSize)
+                    } catch (failure: Exception) {
+                        throw IOException("Could not write the PNG for $identity", failure)
+                    }
+                    true
+                }?.also { keep += key }
+            }
+            val primary = activities.firstOrNull { it.name == main } ?: activities.first()
+            val packageIcon: File?
+            try {
+                // An explicit launcher activity can have different artwork from the application.
+                // Keep its usual package fallback until Perfect Icons actually resolves.
+                packageIcon = if (usesPerfectIcons && !PackageIconEligibility.usesApplicationIcon(primary)) {
+                    val key = digest(pkg, "package", stamp, perfectRevision, app.icon.toString(), app.theme.toString())
+                    renderPng(pkg, key, packageDefault = true, perfectOnly = true) { icons.value.applicationDrawable() }
+                } else null
+                for (activity in activities) {
+                    if (!isCurrent()) return null
+                    val cls = activity.name
+                    val packageDefault = PackageIconEligibility.usesApplicationIcon(activity)
+                    val revision = if (packageDefault) perfectRevision else ""
+                    val stock = glassMode?.let { HyperOs4DefaultThemeIcons.locateForActivity(activity, main, activities.size) }
+                    val key = digest(pkg, cls, stamp, revision, activity.iconResource.toString(),
+                        activity.themeResource.toString(), stock?.stamp.orEmpty())
+                    val png = renderPng("$pkg/$cls", key, packageDefault,
+                        recover = { pm.getDrawable(pkg, activity.iconResource, app) }) {
+                        stock?.let { HyperOs4DefaultThemeIcons.load(it, context.resources) }
+                            ?: icons.value.drawable(activity)
+                    }
+                        ?: continue
+                    byActivity[cls] = png
+                }
+            } finally {
+                if (icons.isInitialized()) icons.value.close()
+            }
+            cache.retain(pkg, keep)
+            return ThemeIconEntries.entries(pkg, main, byActivity, packageIcon)
+        }
+
+        val entries = catalog.entries.toList()
+        val workers = if (glassMode == null) 1 else minOf(
+            4, Runtime.getRuntime().availableProcessors(),
+            (Runtime.getRuntime().maxMemory() / (64L * 1024 * 1024)).toInt().coerceAtLeast(1),
+            entries.size,
+        )
+        // Each package owns its cache directory. Only the caller touches the shared
+        // dynamic archive and merges results in launcher order after workers finish.
+        val results = arrayOfNulls<Map<String, File>>(entries.size)
+        fun process(index: Int): Boolean {
+            val (pkg, activities) = entries[index]
+            results[index] = renderPackage(pkg, activities) ?: return false
+            return true
+        }
+        if (workers <= 1) {
+            for (index in entries.indices) if (!process(index)) return null
+        } else {
+            val batch = GlassTile.Batch(checkNotNull(glassMode))
+            val next = AtomicInteger()
+            // Avoid shader compilation for small incremental updates.
+            val gpu = if (entries.size >= 12) GlassCompute(batch) { name ->
+                context.assets.open("glass/$name.glsl").bufferedReader().use { it.readText() }
+            } else null
+            gpu.use {
+                if (gpu != null) batch.accelerate = gpu::render
+                runBlocking {
+                    repeat(workers) {
+                        launch(Dispatchers.Default) {
+                            GlassTile.withScratch(batch) {
+                                while (isActive) {
+                                    val index = next.getAndIncrement()
+                                    if (index >= entries.size || !process(index)) break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!isCurrent() || results.any { it == null }) return null
         val dynamicCatalog = if (glassMode != null) HyperOs4DynamicIcons.Catalog.open() else null
         dynamicCatalog.use { dynamic ->
-            for ((pkg, activities) in catalog) {
+            for ((index, entry) in entries.withIndex()) {
                 if (!isCurrent()) return null
-                if (activities.isEmpty()) {
-                    output[pkg] = emptyMap()
-                    cache.retain(pkg, emptySet())
-                    continue
-                }
-                val app = activities.first().applicationInfo
-                val apk = pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
-                val appearance = settings.appearance(pkg)
-                val usesPerfectIcons = glassMode == null && IconSource.PERFECT_ICONS in appearance.sourceChain.enabled &&
-                    PerfectIcons.isSupported(context, pkg)
-                val perfectRevision = PerfectIcons.UPSTREAM_COMMIT.takeIf { usesPerfectIcons && pkg in perfectPackages }.orEmpty()
-                val stamp = if (glassMode == null) {
-                    apkStamp(environment, appearance, apk.longVersionCode, apk.lastUpdateTime,
-                        app.publicSourceDir, app.splitPublicSourceDirs)
-                } else apkStamp(environment, apk.longVersionCode, apk.lastUpdateTime,
-                    app.publicSourceDir, app.splitPublicSourceDirs)
-                val main = pm.getLaunchIntentForPackage(pkg)?.component?.className
-                val icons = lazy { HyperOs4ApkIcons(context, app, settings.configuration) }
-                val byActivity = linkedMapOf<String, File>()
-                val keep = mutableSetOf<String>()
-                fun renderPng(
-                    identity: String, key: String, packageDefault: Boolean, perfectOnly: Boolean = false,
-                    recover: () -> Drawable? = { null },
-                    load: () -> Drawable,
-                ): File? {
-                    val retryPerfect = packageDefault && usesPerfectIcons && perfectRevision.isEmpty()
-                    return cache.png(pkg, key, force = packages != null || retryPerfect) { file ->
-                        val raw = try {
-                            load()
-                        } catch (failure: Exception) {
-                            val reason = "Could not load the APK icon for $identity"
-                            if (firstSourceFailure == null) firstSourceFailure = IOException(reason, failure)
-                            logw(TAG, "$reason: ${failure.message ?: failure.javaClass.simpleName}")
-                            runCatching(recover).getOrNull()
-                        }
-                        val drawable = if (glassMode != null) {
-                            settings.buildGlass(raw, iconSize) {
-                                runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(pkg.substringAfterLast('.'))
-                            }
-                        } else {
-                            val themed = settings.build(context, raw, identity, packageDefault, iconSize)
-                            if (perfectOnly && themed?.source != MaskStrategy.SOURCE_PERFECT_ICONS) return@png false
-                            themed?.drawable ?: raw ?: return@png false
-                        }
-                        try {
-                            drawable.writeHyperOsPng(file, iconSize, iconSize)
-                        } catch (failure: Exception) {
-                            throw IOException("Could not write the PNG for $identity", failure)
-                        }
-                        true
-                    }?.also { keep += key }
-                }
-                val primary = activities.firstOrNull { it.name == main } ?: activities.first()
-                val packageIcon: File?
-                try {
-                    // An explicit launcher activity can have different artwork from the application.
-                    // Keep its usual package fallback until Perfect Icons actually resolves.
-                    packageIcon = if (usesPerfectIcons && !PackageIconEligibility.usesApplicationIcon(primary)) {
-                        val key = digest(pkg, "package", stamp, perfectRevision, app.icon.toString(), app.theme.toString())
-                        renderPng(pkg, key, packageDefault = true, perfectOnly = true) { icons.value.applicationDrawable() }
-                    } else null
-                    for (activity in activities) {
-                        if (!isCurrent()) return null
-                        val cls = activity.name
-                        val packageDefault = PackageIconEligibility.usesApplicationIcon(activity)
-                        val revision = if (packageDefault) perfectRevision else ""
-                        val stock = glassMode?.let { HyperOs4DefaultThemeIcons.locateForActivity(activity, main, activities.size) }
-                        val key = digest(pkg, cls, stamp, revision, activity.iconResource.toString(),
-                            activity.themeResource.toString(), stock?.stamp.orEmpty())
-                        val png = renderPng("$pkg/$cls", key, packageDefault,
-                            recover = { pm.getDrawable(pkg, activity.iconResource, app) }) {
-                            stock?.let { HyperOs4DefaultThemeIcons.load(it, context.resources) }
-                                ?: icons.value.drawable(activity)
-                        }
-                            ?: continue
-                        byActivity[cls] = png
-                    }
-                } finally {
-                    if (icons.isInitialized()) icons.value.close()
-                }
-                val dynamicEntries = if (glassMode != null) {
-                    checkNotNull(dynamic).generate(pkg, glassMode, dynamicDir)
+                val extra = if (glassMode != null && entry.value.isNotEmpty()) {
+                    checkNotNull(dynamic).generate(entry.key, glassMode, dynamicDir)
                 } else emptyMap()
-                output[pkg] = ThemeIconEntries.entries(pkg, main, byActivity, packageIcon) + dynamicEntries
-                cache.retain(pkg, keep)
+                output[entry.key] = checkNotNull(results[index]) + extra
             }
         }
         if (packages == null && output.values.all { it.isEmpty() }) {
-            val reason = if (firstSourceFailure == null) "No launcher icon produced a usable glyph"
+            val reason = if (firstSourceFailure.get() == null) "No launcher icon produced a usable glyph"
                 else "No icons were rendered for the ${catalog.size} launcher apps"
-            throw IOException(reason, firstSourceFailure)
+            throw IOException(reason, firstSourceFailure.get())
         }
         if (packages == null) cache.retainPackages(catalog.keys)
         return output.takeIf { isCurrent() }

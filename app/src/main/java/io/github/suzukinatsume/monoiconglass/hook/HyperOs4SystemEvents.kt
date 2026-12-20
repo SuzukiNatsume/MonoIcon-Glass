@@ -2,10 +2,6 @@ package io.github.suzukinatsume.monoiconglass.hook
 
 import android.app.Application
 import android.app.WallpaperManager
-import android.app.job.JobInfo
-import android.app.job.JobParameters
-import android.app.job.JobScheduler
-import android.app.job.JobService
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -14,13 +10,12 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import io.github.libxposed.api.XposedInterface
+import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
 import io.github.suzukinatsume.monoiconglass.config.IconScheme
-import java.time.LocalTime
-import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.logging.logw
-import io.github.suzukinatsume.monoiconglass.safety.LauncherSafety
-import io.github.libxposed.api.XposedInterface
+import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** SystemUI remains available after the module settings process exits. */
@@ -55,10 +50,6 @@ internal object HyperOs4SystemEvents {
     fun register(context: Context) {
         if (Application.getProcessName() != "com.android.systemui" || !registered.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
-        if (!HyperOs4Environment.isVersion4()) {
-            LauncherSafety.launcherUid(app)?.let { LauncherSafetyMonitor.start(app, it) }
-            return
-        }
         if (!HyperOs4Environment.isSupported(app)) return
 
         val handler = Handler(Looper.getMainLooper())
@@ -154,39 +145,12 @@ internal class HyperOs4ConfigurationChanges(initialUiMode: Int) {
 /** The manifest restricts delivery to privileged system senders. */
 class HyperOs4RefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != LauncherSafetyMonitor.ACTION_RESTARTED) {
-            val reason = intent.action ?: HyperOs4ThemeSync.SCAN
-            if (reason in setOf(HyperOs4ThemeSync.SCAN, HyperOs4ThemeSync.STYLE, HyperOs4ThemeSync.WALLPAPER,
-                    HyperOs4ThemeSync.CHECK, HyperOs4ThemeSync.VALIDATION, HyperOs4ThemeSync.PACKAGE,
-                    HyperOs4ThemeSync.LARGE, HyperOs4ThemeSync.REFRESH_ICONS)) {
-                HyperOs4ThemeSync.enqueue(context, reason, intent.getStringExtra("package"),
-                    intent.getStringExtra(HyperOs4ThemeSync.VALIDATION_RESULT))
-            }
-            return
+        val reason = intent.action ?: HyperOs4ThemeSync.SCAN
+        if (reason in setOf(HyperOs4ThemeSync.SCAN, HyperOs4ThemeSync.STYLE, HyperOs4ThemeSync.WALLPAPER,
+                HyperOs4ThemeSync.CHECK, HyperOs4ThemeSync.VALIDATION, HyperOs4ThemeSync.PACKAGE,
+                HyperOs4ThemeSync.LARGE, HyperOs4ThemeSync.REFRESH_ICONS)) {
+            HyperOs4ThemeSync.enqueue(context, reason, intent.getStringExtra("package"),
+                intent.getStringExtra(HyperOs4ThemeSync.VALIDATION_RESULT))
         }
-        if (HyperOs4Environment.isVersion4()) return
-        val extras = android.os.PersistableBundle().apply { putInt("launcher_pid", intent.getIntExtra("launcher_pid", 0)) }
-        val scheduler = context.getSystemService(JobScheduler::class.java)
-        scheduler.schedule(JobInfo.Builder(0x4d494350, ComponentName(context, LauncherSafetyJob::class.java))
-            .setExtras(extras).setOverrideDeadline(0).build())
     }
-}
-
-/** Reads the startup guard of the Java launcher after a restart. */
-class LauncherSafetyJob : JobService() {
-    override fun onStartJob(params: JobParameters): Boolean {
-        if (HyperOs4Environment.isVersion4()) return false
-        Thread({
-            try {
-                LauncherSafety.synchronizeStartup(applicationContext, params.extras.getInt("launcher_pid"))
-                jobFinished(params, false)
-            } catch (e: Exception) {
-                logw("MonoIcon.Launcher", "Startup check failed: ${e.message}")
-                jobFinished(params, true)
-            }
-        }, "MonoIcon-LauncherStartup").start()
-        return true
-    }
-
-    override fun onStopJob(params: JobParameters) = true
 }

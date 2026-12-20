@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
-import io.github.suzukinatsume.monoiconglass.hook.HyperOs4Environment
 import io.github.suzukinatsume.monoiconglass.ui.LocalStrings
 import io.github.suzukinatsume.monoiconglass.ui.restartScopedApps
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +55,7 @@ internal fun HomeTopBarActions(modifier: Modifier = Modifier) {
     LaunchedEffect(service) {
         if (service == null) showMenu = false
     }
-    val restartBoth = if (HyperOs4Environment.isVersion4()) strings.restartLauncherAndSystemUi else strings.scopeRestart
+    val restartBoth = strings.restartLauncherAndSystemUi
     val options = listOf(
         restartBoth to listOf("com.miui.home", "com.android.systemui"),
         "${strings.restart} ${strings.scopeAppLauncher}" to listOf("com.miui.home"),

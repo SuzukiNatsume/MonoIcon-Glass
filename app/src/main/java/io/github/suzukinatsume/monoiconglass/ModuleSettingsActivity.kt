@@ -24,12 +24,12 @@ import io.github.suzukinatsume.monoiconglass.ui.wrapLocale
 /**
  * Single-activity entry point for the MonoIcon configuration UI.
  *
- * This activity opens from the launcher alias and from LSPosed. The actual icon processing
- * runs in the HyperOS Launcher / SystemUI processes via LSPosed hooks
+ * This activity opens from the launcher alias and from LSPosed. Notification icon processing
+ * runs in the HyperOS SystemUI process via LSPosed hooks
  * ([io.github.suzukinatsume.monoiconglass.hook.IconThemeHook]).
  *
  * When the module APK is loaded by LSPosed, the hook class
- * is instantiated in those processes independently of this activity.
+ * is instantiated in that process independently of this activity.
  */
 class ModuleSettingsActivity : ComponentActivity() {
     private val wallpaperPreviewOwner = Any()
@@ -80,7 +80,6 @@ class ModuleSettingsActivity : ComponentActivity() {
             HyperOs4ThemeSync.enqueue(this, if (HyperOs4ThemeSync.needsReconcile(this))
                 HyperOs4ThemeSync.SCAN else HyperOs4ThemeSync.LARGE)
         }
-        io.github.suzukinatsume.monoiconglass.safety.LauncherSafety.refresh(applicationContext)
     }
 
     override fun onPostResume() {

@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -34,16 +33,17 @@ class ConfigurationRuntimeContentComposeTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun earlierHyperOsDoesNotShowThemeArchiveStatus() {
-        setContent(ConfigurationRuntime(environment = environment(LauncherEngine.JAVA)))
-        composeRule.onNodeWithTag("hyperos4-icon-compatibility").assertDoesNotExist()
+    fun unavailableThemeArchiveExplainsStatus() {
+        setContent(ConfigurationRuntime(environment = environment(LauncherEngine.NATIVE)))
+        composeRule.onNodeWithText("System theme icons").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Theme archive unavailable", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun hyperOs4ShowsThemeStatus() {
         setContent(
             ConfigurationRuntime(
-                environment = environment(LauncherEngine.NATIVE).copy(isHyperOs4 = true, themeArchiveAvailable = true),
+                environment = environment(LauncherEngine.NATIVE).copy(themeArchiveAvailable = true),
             ),
             themeStatus = "active",
         )
@@ -90,7 +90,7 @@ class ConfigurationRuntimeContentComposeTest {
         var accepted = false
         setContent(
             ConfigurationRuntime(
-                environment = environment(LauncherEngine.JAVA).copy(isHyperOs4 = true, themeArchiveAvailable = true),
+                environment = environment(LauncherEngine.JAVA).copy(themeArchiveAvailable = true),
                 enabled = true,
             ),
             themeStatus = "conflict",
@@ -107,7 +107,7 @@ class ConfigurationRuntimeContentComposeTest {
         var restored = false
         setContent(
             ConfigurationRuntime(
-                environment = environment(LauncherEngine.NATIVE).copy(isHyperOs4 = true, themeArchiveAvailable = true),
+                environment = environment(LauncherEngine.NATIVE).copy(themeArchiveAvailable = true),
                 enabled = false,
             ),
             themeStatus = "conflict",
@@ -169,7 +169,7 @@ class ConfigurationRuntimeContentComposeTest {
     }
 
     private fun themeArchiveEnvironment() =
-        environment(LauncherEngine.NATIVE).copy(isHyperOs4 = true, themeArchiveAvailable = true)
+        environment(LauncherEngine.NATIVE).copy(themeArchiveAvailable = true)
 
     private fun environment(engine: LauncherEngine) = LauncherEnvironment(
         engine = engine,

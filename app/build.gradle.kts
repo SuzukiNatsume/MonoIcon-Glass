@@ -19,7 +19,6 @@ val hasReleaseKeystore = keystorePropertiesFile.exists()
 
 android {
     namespace = "io.github.suzukinatsume.monoiconglass"
-    ndkVersion = "28.2.13676358"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -32,16 +31,10 @@ android {
         // AGSL runtime-shader path (API 33+) and we no longer ship a fallback.
         minSdk = 35
         targetSdk = 36
-        versionCode = 17
-        versionName = "3.0.4"
+        versionCode = 19
+        versionName = "3.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        externalNativeBuild {
-            cmake {
-                arguments += "-DANDROID_STL=c++_static"
-            }
-        }
     }
 
     signingConfigs {
@@ -82,20 +75,6 @@ android {
         // Phase 3.18-A: BuildConfig.DEBUG gates verbose hook logging
         // (debug builds → logd enabled for verification; release → off)
         buildConfig = true
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
-
-    defaultConfig {
-        ndk {
-            // The Java launcher loads its startup guard through JNI.
-            abiFilters += "arm64-v8a"
-        }
     }
 
     // LSPosed META-INF/xposed files are placed in src/main/resources/

@@ -7,28 +7,21 @@ import java.util.LinkedHashMap
  * Thread-safe LRU cache storing raw APK [Drawable] references
  * for monochrome mask generation.
  *
- * Populated at [com.miui.home.icon.IconProvider.getActivityIcon] hook time
- * (Phase 3.15), before HyperOS replaces the original colored
- * [android.graphics.drawable.AdaptiveIconDrawable] with a
- * [com.miui.home.common.drawable.LayerAdaptiveIconDrawable]
- * containing a monochrome mask.
+ * Populated by SystemUI and theme renderers before mask generation.
  *
  * Consumed in [io.github.suzukinatsume.monoiconglass.theme.mask.AospMonochromeMaskStrategy]
  * (raw-APK tier) to feed the original drawable into the AOSP mask pipeline.
  *
  * ## Key format
- * `"pkg/full.ClassName"` — matches [IconColorCache] and IdentityResolver.
+ * `"pkg/full.ClassName"`, or a bare package name for application-level icons.
  *
  * ## Drawable lifecycle
- * Stored drawables are NOT cloned. They are references to the original
- * AdaptiveIconDrawable obtained from [android.content.pm.LauncherActivityInfo.getIcon],
- * isolated via constantState.newDrawable().mutate() at capture time.
- * The launcher retains ownership; we only reference them for rendering.
+ * Stored drawables are not cloned. Callers isolate mutable instances at capture
+ * time and retain ownership of the source drawables.
  *
- * ## Capacity (Phase 3.18-D)
+ * ## Capacity
  * LRU eviction at [MAX_ENTRIES] (access-order [LinkedHashMap], all access
- * synchronized). Evicted entries are re-captured on the next app icon
- * load (Hook 7) — no correctness impact.
+ * synchronized). Evicted entries are re-captured on the next app icon load.
  */
 object IconDrawableCache {
 

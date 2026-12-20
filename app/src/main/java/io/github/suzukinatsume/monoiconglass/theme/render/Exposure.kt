@@ -403,8 +403,8 @@ internal object Exposure {
 
     /**
      * Darken a pastel multi-region map/scene background into iOS 27's dark-map palette:
-     * light neutral roads become sleek dark charcoal (#262b33) while pastel parks and rivers
-     * deepen into rich dark green/teal hues.
+     * white roads become deep charcoal, gray fields stay slightly lighter, and pastel parks
+     * and rivers deepen into rich dark green/teal hues.
      */
     fun forDarkMapBackground(colors: IntArray, size: Int): IntArray {
         val half = size * .5f
@@ -424,10 +424,59 @@ internal object Exposure {
                 val satG = ((c.g() - minC * .55f) * .48f * vig).roundToInt().coerceIn(0, 255)
                 val satB = ((c.b() - minC * .55f) * .48f * vig).roundToInt().coerceIn(0, 255)
                 val darkChrom = rgb(satR, satG, satB)
-                val darkRoad = rgb((38 * vig).roundToInt(), (43 * vig).roundToInt(), (51 * vig).roundToInt())
+                val neutralDepth = ((cy - 235f) / 20f).coerceIn(0f, 1f)
+                val roadTone = mix(rgb(52, 58, 66), rgb(22, 26, 32), neutralDepth)
+                val darkRoad = rgb((roadTone.r() * vig).roundToInt(), (roadTone.g() * vig).roundToInt(),
+                    (roadTone.b() * vig).roundToInt())
                 (a shl 24) or (mix(darkChrom, darkRoad, road) and 0xffffff)
             }
         }
+    }
+
+    internal fun mapWhiteDetails(colors: IntArray, size: Int): BooleanArray {
+        val area = colors.size
+        val details = BooleanArray(area)
+        val visited = BooleanArray(area)
+        val component = IntArray(area)
+        fun isWhite(c: Int) = c ushr 24 > 128 && c.y() > 205 && c.chroma() < 42
+        fun isBlueMarker(c: Int) = c.chroma() > 60 && c.b() > c.r() + 30 && c.b() > c.g() + 5
+        for (start in colors.indices) {
+            if (visited[start] || !isWhite(colors[start])) continue
+            var head = 0
+            var tail = 0
+            var borderBlue = 0
+            var borderTotal = 0
+            visited[start] = true
+            component[tail++] = start
+            while (head < tail) {
+                val i = component[head++]
+                val x = i % size
+                val y = i / size
+                val neighbours = intArrayOf(
+                    if (x > 0) i - 1 else -1,
+                    if (x + 1 < size) i + 1 else -1,
+                    if (y > 0) i - size else -1,
+                    if (y + 1 < size) i + size else -1,
+                )
+                for (j in neighbours) {
+                    if (j < 0) continue
+                    val c = colors[j]
+                    if (isWhite(c)) {
+                        if (!visited[j]) {
+                            visited[j] = true
+                            component[tail++] = j
+                        }
+                    } else {
+                        borderTotal++
+                        if (isBlueMarker(c)) borderBlue++
+                    }
+                }
+            }
+            if (tail <= area / 8 && borderTotal > 0 && borderBlue * 3 >= borderTotal * 2) {
+                for (k in 0 until tail) details[component[k]] = true
+            }
+        }
+        return details
     }
 
     /**
@@ -437,13 +486,16 @@ internal object Exposure {
     fun forDarkFullBleed(colors: IntArray, size: Int, mapStyle: Boolean = false): IntArray {
         if (mapStyle) {
             val darkMap = forDarkMapBackground(colors, size)
+            val whiteDetails = mapWhiteDetails(colors, size)
+            val preserveMarker = whiteDetails.any { it }
             return IntArray(colors.size) { i ->
                 val c = colors[i]
                 val a = c ushr 24
-                if (a == 0) c else {
-                    // Keep vivid foreground map markers/arrows (high chroma) bright while darkening pastel map regions.
+                if (a == 0) c else if (whiteDetails[i]) c else {
+                    // Keep vivid foreground map markers/arrows bright while darkening pastel map regions.
                     val vivid = ((c.chroma() - 135f) / 55f).coerceIn(0f, 1f)
-                    (a shl 24) or (mix(darkMap[i], c, vivid) and 0xffffff)
+                    val marker = if (preserveMarker) c else mix(c, 0xffffff, .25f)
+                    (a shl 24) or (mix(darkMap[i], marker, vivid) and 0xffffff)
                 }
             }
         }

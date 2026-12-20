@@ -6,9 +6,6 @@
     *;
 }
 
-# Hook utilities
--keep class io.github.suzukinatsume.monoiconglass.hook.HookStats { *; }
-
 # Logging
 -keep class io.github.suzukinatsume.monoiconglass.logging.** { *; }
 

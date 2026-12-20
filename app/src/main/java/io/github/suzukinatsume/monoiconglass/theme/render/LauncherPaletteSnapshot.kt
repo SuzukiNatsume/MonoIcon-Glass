@@ -22,7 +22,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Launcher-only draw-time snapshot. The original engine still computes every color. */
+/** SystemUI draw-time snapshot. The original engine still computes every color. */
 object LauncherPaletteSnapshot {
     private const val TAG = "MonoIcon.Palette"
     private const val OVERLAY_CHANGED = "android.intent.action.OVERLAY_CHANGED"
@@ -167,7 +167,6 @@ object LauncherPaletteSnapshot {
         if (systemListenersRegistered) return
         systemListenersRegistered = true
         WallpaperSourceRepository.addListener {
-            LauncherIconRenderer.clear()
             refresh()
         }
         registerSafely("configuration") { context.registerComponentCallbacks(configurationListener) }
