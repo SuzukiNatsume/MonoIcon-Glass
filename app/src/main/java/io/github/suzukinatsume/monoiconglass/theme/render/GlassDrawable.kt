@@ -36,14 +36,8 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
             else -> false
         }
 
-        private fun sampleSize(raw: Drawable, outputSize: Int): Int {
-            val limit = (outputSize * 2).coerceIn(32, 1024)
-            // Keep small raster artwork at source resolution until the mask is composed.
-            // Adaptive layers share one grid so their gravity and insets stay aligned.
-            if (raw !is BitmapDrawable) return limit
-            val bitmap = raw.bitmap
-            return maxOf(bitmap.width, bitmap.height).coerceIn(minOf(128, limit), limit)
-        }
+        // Classification and framing thresholds were calibrated on the original 2x192 grid.
+        private const val ANALYSIS_SIZE = 384
 
         fun initial(label: String, size: Int, mode: GlassMode): GlassDrawable {
             val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -65,7 +59,7 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
         }
 
         fun from(raw: Drawable, outputSize: Int, mode: GlassMode): GlassDrawable? {
-            val size = sampleSize(raw, outputSize)
+            val size = ANALYSIS_SIZE
             val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             // Gravity and absolute insets use the adaptive drawable's intrinsic viewport.
             // Supersample through the canvas so fixed-size layers scale with that viewport.
@@ -74,9 +68,9 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
             } else size
             val vectorSize = (outputSize * 4).coerceIn(size, 1024)
             var vectorImage: Bitmap? = null
-            fun read(layer: Drawable, inset: Int): IntArray {
+            fun read(layer: Drawable, inset: Int, detail: Boolean = false): IntArray {
                 val previous = layer.copyBounds()
-                val target = if (vectorSize > size && hasVector(layer)) {
+                val target = if (detail) {
                     vectorImage ?: Bitmap.createBitmap(vectorSize, vectorSize, Bitmap.Config.ARGB_8888)
                         .also { vectorImage = it }
                 } else image
@@ -99,11 +93,28 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                     val side = target.width
                     val pixels = IntArray(side * side)
                     target.getPixels(pixels, 0, side, 0, 0, side, side)
-                    return if (side == size) pixels else Sampling.reduce(pixels, side, size)
+                    return pixels
                 } finally {
                     canvas.restoreToCount(saved)
                     layer.bounds = previous
                 }
+            }
+            fun render(layer: Drawable, inset: Int, pixels: IntArray, mask: GlassMask): GlassDrawable {
+                val framed = mask.framed(mode)
+                val detailSize = (outputSize * 2).coerceIn(size, vectorSize)
+                // Only replace raw, untransformed vector coverage. Segmented artwork and
+                // reframed glyphs must keep their analyzed edges and optical bounds.
+                if (detailSize > size && framed.sparseSource && framed.coverage === mask.coverage &&
+                    framed.color === pixels && hasVector(layer) &&
+                    pixels.indices.all { framed.coverage[it] == pixels[it] ushr 24 }) {
+                    val high = read(layer, inset, detail = true)
+                    val colors = if (vectorSize == detailSize) high else Sampling.reduce(high, vectorSize, detailSize)
+                    val detailed = Sampling.fit(framed, detailSize).copy(
+                        color = colors, coverage = IntArray(colors.size) { colors[it] ushr 24 },
+                    )
+                    return GlassDrawable(detailed, mode)
+                }
+                return GlassDrawable(framed, mode)
             }
             try {
                 if (raw is AdaptiveIconDrawable) {
@@ -114,15 +125,16 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                         // so both layers stay pixel-aligned and hidden 108dp bleed strips never leak in.
                         val foreground = read(it, extra)
                         GlassMask.analyze(foreground, size, background)?.let { mask ->
-                            return GlassDrawable(mask.framed(mode), mode)
+                            return render(it, extra, foreground, mask)
                         }
                     }
                 }
                 val pixels = read(raw, 0)
-                GlassMask.analyze(pixels, size)?.let { return GlassDrawable(it.framed(mode), mode) }
+                GlassMask.analyze(pixels, size)?.let { return render(raw, 0, pixels, it) }
                 if (raw is AdaptiveIconDrawable) raw.monochrome?.let { mono ->
                     val extra = (viewport * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
-                    GlassMask.analyze(read(mono, extra), size)?.let { return GlassDrawable(it.framed(mode), mode) }
+                    val glyph = read(mono, extra)
+                    GlassMask.analyze(glyph, size)?.let { return render(mono, extra, glyph, it) }
                 }
                 return GlassMask.contained(pixels, size)?.let { GlassDrawable(it.framed(mode), mode) }
             } finally {
