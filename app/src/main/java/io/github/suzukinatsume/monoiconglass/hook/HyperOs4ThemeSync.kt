@@ -110,7 +110,8 @@ internal object HyperOs4ThemeSync {
 
     fun requestIconRefresh(context: Context): Boolean =
         HyperOs4Environment.isSupported(context) && ConfigManager.isEnabledFromUi() &&
-            ConfigManager.xposedService() != null && !conflict.value && enqueue(context, REFRESH_ICONS, restartSystemUi = true)
+            ConfigManager.xposedService() != null && (!conflict.value || ConfigManager.forceIconSync()) &&
+            enqueue(context, REFRESH_ICONS, restartSystemUi = true)
 
     fun enqueue(
         context: Context,
@@ -265,7 +266,6 @@ internal object HyperOs4ThemeSync {
                     report(context, state)
                 }
             }
-            val inspectOnly = !forceRefresh && requests.all { it == CHECK || it == VALIDATION }
             val checkIconMode = forceRefresh || MODULE_SWITCH in requests || CHECK in requests
             fun shouldReconcileIconMode() =
                 checkIconMode && state == ThemeArchiveStatus.ACTIVE && ConfigManager.isEnabledFromUi()
@@ -278,6 +278,10 @@ internal object HyperOs4ThemeSync {
             }
             val original = ConfigManager.iconSchemeFromUi() == IconScheme.LIQUID_GLASS &&
                 ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL
+            val forceSync = ConfigManager.forceIconSync() && ConfigManager.isEnabledFromUi() && !original &&
+                RECOVER !in requests && VALIDATION !in requests
+            val reapply = forceSync && (state != ThemeArchiveStatus.ACTIVE || prefs.getBoolean("pausedByValidation", false))
+            val inspectOnly = !reapply && !forceRefresh && requests.all { it == CHECK || it == VALIDATION }
             val recover = RECOVER in requests && state == ThemeArchiveStatus.CONFLICT &&
                 at(ThemeSyncStage.RECOVER_ORIGINAL) { ThemeArchiveInstaller.canRecoverMissingOriginal(context) }
             if (recover || !inspectOnly && (!ConfigManager.isEnabledFromUi() || original)) {
@@ -292,8 +296,8 @@ internal object HyperOs4ThemeSync {
                 publishCompletion("inactive")
                 return true
             }
-            if (ADOPT in requests) {
-                if (state == ThemeArchiveStatus.CONFLICT) {
+            if (ADOPT in requests || reapply) {
+                if (!reapply && state == ThemeArchiveStatus.CONFLICT) {
                     at(ThemeSyncStage.ADOPT_THEME) { ThemeArchiveInstaller.acceptCurrentTheme(context) }
                 }
                 at(ThemeSyncStage.SAVE_SYNC_STATE) {
@@ -401,7 +405,9 @@ internal object HyperOs4ThemeSync {
                     if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
                         return false
                     }
-                    val applied = at(ThemeSyncStage.INSTALL_ICONS) { ThemeArchiveInstaller.apply(context, icons, full) }
+                    val applied = at(ThemeSyncStage.INSTALL_ICONS) {
+                        ThemeArchiveInstaller.apply(context, icons, full, force = forceSync && ConfigManager.forceIconSync())
+                    }
                     if (!reportRefresh(context, applied, null)) return false
                     archiveRefreshed = applied.refreshSent
                 }
@@ -431,7 +437,7 @@ internal object HyperOs4ThemeSync {
         } catch (failure: ThemeArchiveConflictException) {
             val cause = listOf(validationDetail, failure.message.orEmpty()).filter(String::isNotBlank).joinToString("\n")
             report(context, "conflict", stage, cause, failure)
-            true
+            !ConfigManager.forceIconSync()
         } catch (failure: Exception) {
             reportException(context, stage, failure, validationDetail)
             false

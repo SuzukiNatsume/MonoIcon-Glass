@@ -107,9 +107,26 @@ internal class ThemeArchiveStore(
         clearRecord()
     }
 
-    fun apply(patch: File, full: Boolean): ThemeArchiveResult {
-        val current = snapshot()
-        if (current.status == ThemeArchiveStatus.CONFLICT) throw ThemeArchiveConflictException()
+    fun apply(patch: File, full: Boolean, force: Boolean = false): ThemeArchiveResult {
+        var current = snapshot()
+        if (current.status == ThemeArchiveStatus.CONFLICT) {
+            if (!force || !full) throw ThemeArchiveConflictException()
+            // Rebuild a modified managed ZIP from the verified original. Its index may be stale.
+            if (current.record != null && current.live != ABSENT && ThemeIconZip.isManaged(target)) {
+                val baseline = verifyOriginal(checkNotNull(current.record))
+                val rebuilt = File.createTempFile("merge-", ".zip", stateDir)
+                try {
+                    val change = ThemeIconZip.merge(baseline, null, patch, true, rebuilt)
+                    if (change != ThemeIconZip.Change.INSTALL) throw ThemeArchiveConflictException()
+                    return put(current, rebuilt)
+                } finally {
+                    rebuilt.delete()
+                }
+            }
+            acceptCurrentTheme()
+            current = snapshot()
+            if (current.status == ThemeArchiveStatus.CONFLICT) throw ThemeArchiveConflictException()
+        }
         val active = current.record?.takeIf { current.status == ThemeArchiveStatus.ACTIVE }
         val baseline = if (active != null) verifyOriginal(active) else target.takeIf(File::exists)
         val candidate = File.createTempFile("merge-", ".zip", stateDir)

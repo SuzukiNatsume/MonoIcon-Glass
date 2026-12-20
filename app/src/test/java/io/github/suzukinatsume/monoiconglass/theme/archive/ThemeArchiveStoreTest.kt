@@ -426,6 +426,44 @@ class ThemeArchiveStoreTest {
         assertArrayEquals(childApp.readBytes(), content(name))
     }
 
+    @Test fun forceSyncAdoptsReplacementOnlyForFullUpdates() {
+        val archive = store()
+        val icon = png(1)
+        val update = one(parent, icon)
+        archive.apply(update, true)
+        val replacement = original("other" to "new theme")
+        assertThrows(ThemeArchiveConflictException::class.java) { archive.apply(update, false, force = true) }
+        archive.apply(update, true, force = true)
+        assertArrayEquals(icon.readBytes(), content("$draw$parent.png"))
+        assertEquals("new theme", content("other").decodeToString())
+        archive.restore()
+        assertArrayEquals(replacement, live.readBytes())
+    }
+
+    @Test fun forceSyncRebuildsModifiedManagedArchiveFromVerifiedBackup() {
+        val baseline = original("other" to "original")
+        val archive = store()
+        val update = one(parent, png(1))
+        archive.apply(update, true)
+        live.appendBytes(byteArrayOf(1))
+        assertEquals(ThemeArchiveStatus.CONFLICT, archive.status())
+        archive.apply(update, true, force = true)
+        assertEquals(ThemeArchiveStatus.ACTIVE, archive.status())
+        archive.restore()
+        assertArrayEquals(baseline, live.readBytes())
+    }
+
+    @Test fun forceSyncReappliesAfterSwitchToStock() {
+        val archive = store()
+        val update = one(parent, png(1))
+        archive.apply(update, true)
+        assertTrue(live.delete())
+        archive.apply(update, true, force = true)
+        assertEquals(ThemeArchiveStatus.ACTIVE, archive.status())
+        archive.restore()
+        assertFalse(live.exists())
+    }
+
     @Test fun externalThemeRequiresExplicitAdoptionAndBecomesNewRestoreTarget() {
         val old = original("old" to "original")
         val update = one(parent, png(1))

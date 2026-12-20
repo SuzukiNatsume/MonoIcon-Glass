@@ -246,7 +246,18 @@ private fun LauncherIconRefreshPreference(moduleEnabled: Boolean, switching: Boo
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val service by ConfigManager.serviceState.collectAsStateWithLifecycle()
-    val paused by HyperOs4ThemeSync.conflict.collectAsStateWithLifecycle()
+    val conflict by HyperOs4ThemeSync.conflict.collectAsStateWithLifecycle()
+    var forceSync by remember { mutableStateOf(ConfigManager.forceIconSync()) }
+    val paused = conflict && !forceSync
+    SwitchPreference(
+        title = labels.forceIconSync,
+        summary = labels.forceIconSyncSummary,
+        checked = forceSync,
+        onCheckedChange = {
+            ConfigManager.setForceIconSync(it)
+            forceSync = it
+        },
+    )
     var requesting by remember { mutableStateOf(false) }
     ArrowPreference(
         title = labels.refreshLauncherIcons,
@@ -397,6 +408,12 @@ private class HomeLabels(private val language: UiLanguage) {
     val working = text("工作中", "動作中", "Working")
     val version = text("版本：", "バージョン: ", "Version: ")
     val moduleDisabled = text("模块已关闭", "モジュール無効", "Module disabled")
+    val forceIconSync = text("强制同步图标", "アイコンを強制同期", "Force icon sync")
+    val forceIconSyncSummary = text(
+        "系统主题更换图标后，自动用 SukaIcon 图标覆盖。关闭后遇到冲突会暂停同步。",
+        "テーマの変更後に SukaIcon のアイコンを再適用します。オフの場合は競合時に同期を停止します。",
+        "Reapply SukaIcon icons after theme changes. Turn off to pause sync on conflicts.",
+    )
     val refreshLauncherIcons = text("刷新桌面图标", "ランチャーアイコンを再読み込み", "Refresh launcher icons")
     val refreshNeedsLsposed = text(
         "请先在 LSPosed 中启用 SukaIcon。",

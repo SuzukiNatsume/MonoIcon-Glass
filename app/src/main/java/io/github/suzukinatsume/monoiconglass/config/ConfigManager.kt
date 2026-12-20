@@ -400,6 +400,12 @@ object ConfigManager {
     fun setLanguage(languageId: String) = writeUiPreference(KEY_LANGUAGE, languageId)
 
     /** Reads the toggle (UI side; falls back to shared prefs). */
+    private const val KEY_FORCE_ICON_SYNC = "force_icon_sync"
+
+    fun forceIconSync() = readUiBoolean(KEY_FORCE_ICON_SYNC, true)
+
+    fun setForceIconSync(enabled: Boolean) = writeUiPreference(KEY_FORCE_ICON_SYNC, enabled)
+
     fun isEnabledFromUi(): Boolean = !isSafetyBlockedFromUi() && readUiBoolean(KEY_ENABLED, true)
 
     fun isSafetyBlockedFromUi(): Boolean = readUiBoolean(KEY_SAFETY_BLOCKED, false)

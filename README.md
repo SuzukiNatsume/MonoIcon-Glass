@@ -9,6 +9,8 @@ SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能�
 
 在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。切换图标方案、修改玻璃外观或手动刷新桌面图标时，主题同步完成后会自动重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。HyperOS 3 继续走原版 Material 桌面 Hook。HyperOS 4 的 Material 通知图标随 Material 方案启用。
 
+HyperOS 4 首页的「强制同步图标」默认开启。系统主题更换图标后会自动重新应用当前方案，关闭开关可在冲突时暂停同步。
+
 包名为 `io.github.suzukinatsume.monoiconglass`，可覆盖安装同签名的旧版。应用关闭了上游发布检查。原版和分支共用系统主题资源，请一次只启用一个模块。
 
 运行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest` 构建和验证。下方上游说明中的发布链接指向原版 MonoIcon。

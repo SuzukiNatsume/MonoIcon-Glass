@@ -29,7 +29,7 @@ object RootThemeArchive {
         }
         val answer = try {
             val verb = args.single()
-            require(verb in setOf("full", "update", "restore", "status", "accept", "recoverable", "recover",
+            require(verb in setOf("full", "force-full", "update", "restore", "status", "accept", "recoverable", "recover",
                 "reconcile-icon-mode", "refresh-icons", "large-list", "large-apply", "large-restore")) { "Unknown root theme operation" }
             val themeDir = File("/data/system/theme")
             require(themeDir.canonicalFile == themeDir && themeDir.isDirectory) { "HyperOS theme directory unavailable" }
@@ -86,7 +86,7 @@ object RootThemeArchive {
                                         out.write(buffer, 0, count)
                                     }
                                 }
-                                ThemeArchiveProtocol.encode(store.apply(patch, verb == "full"))
+                                ThemeArchiveProtocol.encode(store.apply(patch, full = verb != "update", force = verb == "force-full"))
                             } finally {
                                 patch.delete()
                             }

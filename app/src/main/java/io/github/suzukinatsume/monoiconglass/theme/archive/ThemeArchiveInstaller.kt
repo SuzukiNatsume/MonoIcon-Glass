@@ -14,11 +14,16 @@ import java.util.concurrent.TimeUnit
 /** Blocking module-process API. Only the installed APK path and fixed verb enter the root
  * command. Rendered images are passed as a ZIP on stdin, never as root-readable filenames. */
 object ThemeArchiveInstaller {
-    fun apply(context: Context, icons: Map<String, Map<String, File>>, full: Boolean): ThemeArchiveResult {
+    fun apply(context: Context, icons: Map<String, Map<String, File>>, full: Boolean, force: Boolean = false): ThemeArchiveResult {
         val patch = File.createTempFile("monoicon-theme-", ".zip", context.cacheDir)
         return try {
             ThemeIconZip.writePatch(patch, icons)
-            ThemeArchiveProtocol.result(call(context, if (full) "full" else "update", patch))
+            val verb = when {
+                full && force -> "force-full"
+                full -> "full"
+                else -> "update"
+            }
+            ThemeArchiveProtocol.result(call(context, verb, patch))
         } finally {
             patch.delete()
         }
