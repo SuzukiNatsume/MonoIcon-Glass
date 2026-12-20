@@ -595,4 +595,50 @@ class ThemeArchiveStoreTest {
         assertTrue(external.exists())
         assertEquals(ThemeArchiveStatus.ACTIVE, s.status())
     }
+
+    @Test fun dynamicMamlEntriesRoundTripAndRestoreCleanly() {
+        val cal = "com.android.calendar"
+        val adaptive = "layer_animating_icons/$cal/config.xml"
+        val liveManifest = "fancy_icons/$cal/manifest.xml"
+        val unrelated = "fancy_icons/com.example.weather/manifest.xml"
+        val baseline = original(unrelated to "<Icon version=\"1\"/>")
+        val xml = temporary.newFile("manifest.xml").apply { writeText("<Icon version=\"1\"/>") }
+        val cfg = temporary.newFile("config.xml").apply { writeText("<Config/>") }
+        val bg = png(7)
+        val p = patch(mapOf(
+            cal to mapOf(
+                "$draw$cal.png" to bg,
+                "layer_animating_icons/$cal/config.xml" to cfg,
+                "layer_animating_icons/$cal/0/fancy/bg.png" to bg,
+                "fancy_icons/$cal/manifest.xml" to xml,
+                "fancy_icons/$cal/bg.png" to bg,
+            ),
+        ))
+        val s = store()
+        assertTrue(s.apply(p, true).changed)
+        assertEquals("<Config/>", content("layer_animating_icons/$cal/config.xml").decodeToString())
+        assertEquals("<Icon version=\"1\"/>", content("fancy_icons/$cal/manifest.xml").decodeToString())
+        val fancyOnly = patch(mapOf(cal to mapOf(
+            "$draw$cal.png" to bg,
+            liveManifest to xml,
+            "fancy_icons/$cal/bg.png" to bg,
+        )))
+        assertTrue(s.apply(fancyOnly, false).changed)
+        ZipFile(live).use { assertNull(it.getEntry(adaptive)) }
+        assertEquals("<Icon version=\"1\"/>", content(unrelated).decodeToString())
+        val materialOnly = one(cal, png(42))
+        assertTrue(s.apply(materialOnly, true).changed)
+        ZipFile(live).use {
+            assertNull(it.getEntry(adaptive))
+            assertNull(it.getEntry(liveManifest))
+            assertNotNull(it.getEntry(unrelated))
+        }
+        assertTrue(s.restore().changed)
+        assertArrayEquals(baseline, live.readBytes())
+
+        // Reject cross-package or path-traversal dynamic entries.
+        assertFalse(ThemeIconZip.isValidIconPath(cal, "layer_animating_icons/com.other/config.xml"))
+        assertFalse(ThemeIconZip.isValidIconPath(cal, "fancy_icons/$cal/../evil.xml"))
+        assertFalse(ThemeIconZip.isValidIconPath(cal, "fancy_icons/$cal/script.sh"))
+    }
 }

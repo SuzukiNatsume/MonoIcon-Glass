@@ -1,6 +1,11 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
 import android.app.Application
+import android.app.WallpaperManager
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -9,7 +14,12 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
+import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
+import io.github.suzukinatsume.monoiconglass.config.IconScheme
+import java.time.LocalTime
+import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.logging.logw
+import io.github.suzukinatsume.monoiconglass.safety.LauncherSafety
 import io.github.libxposed.api.XposedInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,7 +36,7 @@ internal object HyperOs4SystemEvents {
             if (context?.packageName == "com.android.systemui") {
                 Handler(Looper.getMainLooper()).post {
                     runCatching { register(context) }.onFailure {
-                        logw("GlassIcon.HyperOS4", "System event registration failed: ${it.message}")
+                        logw("MonoIcon.HyperOS4", "System event registration failed: ${it.message}")
                     }
                 }
             }
@@ -45,8 +55,28 @@ internal object HyperOs4SystemEvents {
     fun register(context: Context) {
         if (Application.getProcessName() != "com.android.systemui" || !registered.compareAndSet(false, true)) return
         val app = context.applicationContext ?: context
+        if (!HyperOs4Environment.isVersion4()) {
+            LauncherSafety.launcherUid(app)?.let { LauncherSafetyMonitor.start(app, it) }
+            return
+        }
         if (!HyperOs4Environment.isSupported(app)) return
 
+        val handler = Handler(Looper.getMainLooper())
+        val onWallpaper = Runnable { wake(app, HyperOs4ThemeSync.WALLPAPER) }
+        fun scheduleWallpaperRefresh() {
+            handler.removeCallbacks(onWallpaper)
+            handler.postDelayed(onWallpaper, 750)
+        }
+        observe("wallpaper") {
+            WallpaperManager.getInstance(app).addOnColorsChangedListener({ _, which ->
+                if (which and WallpaperManager.FLAG_SYSTEM != 0) scheduleWallpaperRefresh()
+            }, handler)
+        }
+        observe("wallpaper changes") {
+            app.registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = scheduleWallpaperRefresh()
+            }, IntentFilter(Intent.ACTION_WALLPAPER_CHANGED), Context.RECEIVER_EXPORTED)
+        }
         observe("configuration") {
             val changes = HyperOs4ConfigurationChanges(app.resources.configuration.uiMode)
             app.registerReceiver(object : BroadcastReceiver() {
@@ -61,6 +91,24 @@ internal object HyperOs4SystemEvents {
             }, IntentFilter().apply {
                 addAction(Intent.ACTION_CONFIGURATION_CHANGED)
                 addAction(Intent.ACTION_USER_UNLOCKED)
+            }, Context.RECEIVER_NOT_EXPORTED)
+        }
+        observe("local time") {
+            var daylight = GlassAppearance.isDay(LocalTime.now().hour)
+            app.registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val next = GlassAppearance.isDay(LocalTime.now().hour)
+                    val changed = daylight != next || intent.action != Intent.ACTION_TIME_TICK
+                    daylight = next
+                    if (changed && ConfigManager.iconSchemeForHooks() == IconScheme.LIQUID_GLASS &&
+                        ConfigManager.glassAppearanceForHooks() == GlassAppearance.AUTO_TIME) {
+                        wake(context, HyperOs4ThemeSync.STYLE)
+                    }
+                }
+            }, IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
             }, Context.RECEIVER_NOT_EXPORTED)
         }
         observe("packages") {
@@ -81,7 +129,7 @@ internal object HyperOs4SystemEvents {
     }
 
     private inline fun observe(name: String, register: () -> Unit) {
-        runCatching(register).onFailure { logw("GlassIcon.Theme", "Could not observe $name: ${it.message}") }
+        runCatching(register).onFailure { logw("MonoIcon.Theme", "Could not observe $name: ${it.message}") }
     }
 }
 
@@ -106,13 +154,39 @@ internal class HyperOs4ConfigurationChanges(initialUiMode: Int) {
 /** The manifest restricts delivery to privileged system senders. */
 class HyperOs4RefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val reason = intent.action ?: return
-        if (!io.github.suzukinatsume.monoiconglass.config.ConfigManager.isEnabledFromUi()) return
-        if (reason in setOf(HyperOs4ThemeSync.SCAN, HyperOs4ThemeSync.STYLE,
-                HyperOs4ThemeSync.CHECK, HyperOs4ThemeSync.VALIDATION, HyperOs4ThemeSync.PACKAGE,
-                HyperOs4ThemeSync.LARGE, HyperOs4ThemeSync.REFRESH_ICONS)) {
-            HyperOs4ThemeSync.enqueue(context, reason, intent.getStringExtra("package"),
-                intent.getStringExtra(HyperOs4ThemeSync.VALIDATION_RESULT))
+        if (intent.action != LauncherSafetyMonitor.ACTION_RESTARTED) {
+            val reason = intent.action ?: HyperOs4ThemeSync.SCAN
+            if (reason in setOf(HyperOs4ThemeSync.SCAN, HyperOs4ThemeSync.STYLE, HyperOs4ThemeSync.WALLPAPER,
+                    HyperOs4ThemeSync.CHECK, HyperOs4ThemeSync.VALIDATION, HyperOs4ThemeSync.PACKAGE,
+                    HyperOs4ThemeSync.LARGE, HyperOs4ThemeSync.REFRESH_ICONS)) {
+                HyperOs4ThemeSync.enqueue(context, reason, intent.getStringExtra("package"),
+                    intent.getStringExtra(HyperOs4ThemeSync.VALIDATION_RESULT))
+            }
+            return
         }
+        if (HyperOs4Environment.isVersion4()) return
+        val extras = android.os.PersistableBundle().apply { putInt("launcher_pid", intent.getIntExtra("launcher_pid", 0)) }
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        scheduler.schedule(JobInfo.Builder(0x4d494350, ComponentName(context, LauncherSafetyJob::class.java))
+            .setExtras(extras).setOverrideDeadline(0).build())
     }
+}
+
+/** Reads the startup guard of the Java launcher after a restart. */
+class LauncherSafetyJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        if (HyperOs4Environment.isVersion4()) return false
+        Thread({
+            try {
+                LauncherSafety.synchronizeStartup(applicationContext, params.extras.getInt("launcher_pid"))
+                jobFinished(params, false)
+            } catch (e: Exception) {
+                logw("MonoIcon.Launcher", "Startup check failed: ${e.message}")
+                jobFinished(params, true)
+            }
+        }, "MonoIcon-LauncherStartup").start()
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = true
 }

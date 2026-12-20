@@ -1,5 +1,6 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
+import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
@@ -121,5 +122,48 @@ class HyperOs4ThemeRenderTest {
         File(dir, "component.png").writeBytes(black.copyOf(black.size - 4))
         val image = cache.png("com.example", "component", false) { it.writeBytes(white); true }
         assertArrayEquals(white, image!!.readBytes())
+    }
+
+    @Test fun defaultThemeIconLookupPrioritizesActivityNameAndLayeredSelection() {
+        val root = temp.newFolder("miui_mod_icons")
+        val dyn = File(root, "dynamic/com.android.settings").apply { mkdirs() }
+        File(root, "com.android.settings.png").writeBytes(black)
+        File(dyn, "0.png").writeBytes(black)
+        File(dyn, "1.png").writeBytes(white)
+        File(root, "com.android.contacts.png").writeBytes(black)
+        File(root, "com.android.contacts.activities.TwelveKeyDialer.png").writeBytes(white)
+
+        val settings = HyperOs4DefaultThemeIcons.locate(
+            "com.android.settings", ".MainSettings", allowPackageFallback = true, roots = listOf(root),
+        )!!
+        assertEquals(File(root, "com.android.settings.png"), settings.flat)
+        assertEquals(File(dyn, "0.png"), settings.layerBg)
+        assertEquals(File(dyn, "1.png"), settings.layerFg)
+
+        val dialer = HyperOs4DefaultThemeIcons.locate(
+            "com.android.contacts", "com.android.contacts.activities.TwelveKeyDialer",
+            allowPackageFallback = false, roots = listOf(root),
+        )!!
+        assertEquals(File(root, "com.android.contacts.activities.TwelveKeyDialer.png"), dialer.flat)
+
+        // Neutral background prefers layered; saturated background with heavy soft drop-shadow prefers flat.
+        val sz = 36
+        val neutralBg = IntArray(sz * sz) { 0xffd8dce0.toInt() }
+        val greenBg = IntArray(sz * sz) { 0xff10c840.toInt() }
+        val softShadowFg = IntArray(sz * sz) { i -> if ((i % sz) < sz / 2) 0x80ffffff.toInt() else -1 }
+        val crispFg = IntArray(sz * sz) { i -> if ((i % sz) < sz / 2) 0 else -1 }
+        assertTrue(HyperOs4DefaultThemeIcons.preferLayered(neutralBg, softShadowFg, sz, sz))
+        assertTrue(HyperOs4DefaultThemeIcons.preferLayered(greenBg, crispFg, sz, sz))
+        assertFalse(HyperOs4DefaultThemeIcons.preferLayered(greenBg, softShadowFg, sz, sz))
+    }
+
+    @Test fun dynamicLayerPreservesTransparentPixelsAndLuminanceDetail() {
+        val pixels = intArrayOf(0x00ffffff, 0x80282a2e.toInt(), 0xfff8f8f8.toInt())
+        for (mode in listOf(GlassMode.LIGHT, GlassMode.DARK)) {
+            val output = HyperOs4DynamicIcons.styleLayer(pixels, mode)
+            assertEquals(0, output[0])
+            assertTrue((output[1] ushr 24) in 1..70)
+            assertTrue((output[2] ushr 24) > 200)
+        }
     }
 }

@@ -70,14 +70,9 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                     val extra = (size * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()
                     val background = raw.background?.let { read(it, extra) }
                     raw.foreground?.let {
-                        val expanded = read(it, extra)
-                        val edgeHits = (0 until size).count { x ->
-                            expanded[x] ushr 24 > 96 || expanded[expanded.lastIndex - x] ushr 24 > 96 ||
-                                expanded[x * size] ushr 24 > 96 || expanded[x * size + size - 1] ushr 24 > 96
-                        }
-                        val foreground = if (edgeHits > size / 20 &&
-                            expanded.count { c -> c ushr 24 > 32 } < expanded.size * .85)
-                            read(it, 0) else expanded
+                        // Always read foreground and background in the canonical 72dp launcher viewport
+                        // so both layers stay pixel-aligned and hidden 108dp bleed strips never leak in.
+                        val foreground = read(it, extra)
                         GlassMask.analyze(foreground, size, background)?.let { mask ->
                             return GlassDrawable(mask.framed(mode), mode)
                         }

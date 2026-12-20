@@ -16,7 +16,7 @@ data class ThemeArchiveResult(
     val refreshFailure: String? = null,
     val refreshSent: Boolean = false,
 )
-class ThemeArchiveConflictException : IOException("The active icon theme changed outside GlassIcon")
+class ThemeArchiveConflictException : IOException("The active icon theme changed outside MonoIcon")
 
 /** All calls are serialized by the root helper's process-wide file lock. The write-ahead record
  * and original live outside the theme directory, which Theme Manager may replace as a unit. */
@@ -289,7 +289,7 @@ internal class ThemeArchiveStore(
         val observed = captureSetting().takeUnless { it == ABSENT }
         if (observed == desired) return false
         // A confirmed managed ZIP needs third-party mode. Restoration only replaces the
-        // value GlassIcon applied, preserving any setting already chosen by another theme.
+        // value MonoIcon applied, preserving any setting already chosen by another theme.
         if (!installing && observed != THIRD_PARTY) return false
         verifyLive(record.after)
         writeDefaultIcon(desired)
@@ -308,13 +308,13 @@ internal class ThemeArchiveStore(
             return Snapshot(live, null, if (unmanaged) ThemeArchiveStatus.INACTIVE else ThemeArchiveStatus.CONFLICT)
         }
         require(Files.isRegularFile(journal.toPath(), NOFOLLOW_LINKS) && journal.length() in 1..256) {
-            "GlassIcon theme journal is not a regular file of the expected size"
+            "MonoIcon theme journal is not a regular file of the expected size"
         }
         val fields = journal.readText().trimEnd().split('\n')
         require((fields.size == 4 || fields.size == 6) && fields.take(3).all { it == ABSENT || HASH.matches(it) } &&
             fields[3] in setOf("0", "1") && (fields.size == 4 ||
             (fields[4] in setOf(ABSENT, "0", THIRD_PARTY) && fields[5] in setOf("0", "1")))) {
-            "Invalid GlassIcon theme journal"
+            "Invalid MonoIcon theme journal"
         }
         var record = Record(fields[0], fields[1], fields[2], fields[3] == "1",
             fields.getOrNull(4), fields.getOrNull(5) == "1")

@@ -7,37 +7,48 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.edit
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
+import io.github.suzukinatsume.monoiconglass.config.IconScheme
+import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveConflictException
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveResult
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveStatus
+import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
+import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** App-process owner. Job work items survive process death and are acknowledged after commit. */
 internal object HyperOs4ThemeSync {
     const val SCAN = "scan"
     const val STYLE = "style"
     const val REFRESH_ICONS = "refresh-icons"
+    const val WALLPAPER = "wallpaper"
     const val PACKAGE = "package"
     const val VALIDATION = "validation"
     const val CHECK = "integrity"
     const val LARGE = "large-icons"
     const val VALIDATION_RESULT = "validation-result"
-    const val MODULE_SWITCH = "module-switch"
+    private const val MODULE_SWITCH = "module-switch"
     private const val RECOVER = "recover"
     private const val ADOPT = "adopt"
+    private const val PERFECT_ICONS = "perfect-icons"
+    private const val APPLIED_PERFECT_ICONS = "appliedPerfectIcons"
     private const val PREFS = "hyperos4-theme-sync"
     private const val PENDING_ICON_REFRESH = "pendingIconRefresh"
     private const val JOB = 0x4d495448
     private val mutableStatus = MutableStateFlow("waiting")
     private val mutableConflict = MutableStateFlow(false)
     private val mutableRecoverable = MutableStateFlow(false)
+    private val perfectIconsSyncQueued = AtomicBoolean(false)
     val canRecoverOriginal = mutableRecoverable.asStateFlow()
     val status = mutableStatus.asStateFlow()
     val conflict = mutableConflict.asStateFlow()
@@ -48,6 +59,32 @@ internal object HyperOs4ThemeSync {
         mutableStatus.value = prefs.getString("status", "waiting") ?: "waiting"
         mutableConflict.value = prefs.getBoolean("conflict", false)
         mutableRecoverable.value = prefs.getBoolean("recoverable", false)
+        ConfigManager.addOnConfigChangedListener { key ->
+            val moduleSwitch = key == "enabled"
+            if (key != "ui_language" && key != "notification_icons" &&
+                (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
+                enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE)
+            }
+        }
+        WallpaperSourceRepository.addListener {
+            if (ConfigManager.xposedService() != null && (ConfigManager.iconSchemeFromUi() == IconScheme.MATERIAL ||
+                    ConfigManager.glassAppearance() == GlassAppearance.AUTO_WALLPAPER)) {
+                enqueue(app, STYLE)
+            }
+        }
+        PerfectIcons.addListener {
+            if (ConfigManager.xposedService() != null && ConfigManager.isEnabledFromUi() && !conflict.value &&
+                ConfigManager.iconSchemeFromUi() == IconScheme.MATERIAL &&
+                perfectIconsSyncQueued.compareAndSet(false, true)
+            ) {
+                // Coalesce nearby downloads into one archive transaction.
+                Handler(Looper.getMainLooper()).postDelayed({
+                    perfectIconsSyncQueued.set(false)
+                    enqueue(app, PERFECT_ICONS)
+                }, 1500L)
+            }
+        }
+        if (ConfigManager.xposedService() != null) enqueue(app, STYLE)
     }
 
     // After JobScheduler's bounded retry window, the next event (or return from a root
@@ -69,7 +106,7 @@ internal object HyperOs4ThemeSync {
 
     fun requestIconRefresh(context: Context): Boolean =
         HyperOs4Environment.isSupported(context) && ConfigManager.isEnabledFromUi() &&
-            !conflict.value && enqueue(context, REFRESH_ICONS)
+            ConfigManager.xposedService() != null && !conflict.value && enqueue(context, REFRESH_ICONS)
 
     fun enqueue(context: Context, reason: String, packageName: String? = null, validationResult: String? = null): Boolean {
         return try {
@@ -91,7 +128,7 @@ internal object HyperOs4ThemeSync {
     @Synchronized
     fun reportDeliveryFailure(context: Context, failure: Exception) {
         if (mutableStatus.value.substringBefore('\n') in setOf("error", "refresh", "conflict", "rejected")) {
-            logw("GlassIcon.Theme", "Theme sync job delivery failed", failure)
+            logw("MonoIcon.Theme", "Theme sync job delivery failed", failure)
         } else {
             reportException(context, ThemeSyncStage.DELIVER_JOB, failure)
         }
@@ -109,12 +146,12 @@ internal object HyperOs4ThemeSync {
     ) {
         val message = ThemeSyncReport(state, stage, cause).encode()
         if (stage != null && (failure != null || message != mutableStatus.value)) {
-            logw("GlassIcon.Theme", message, failure)
+            logw("MonoIcon.Theme", message, failure)
         }
         val recoverable = state == "conflict" && try {
             ThemeArchiveInstaller.canRecoverMissingOriginal(context)
         } catch (error: Exception) {
-            logw("GlassIcon.Theme", "Could not check the original theme backup", error)
+            logw("MonoIcon.Theme", "Could not check the original theme backup", error)
             false
         }
         publish(context, message, state == "conflict" || state == "rejected", recoverable,
@@ -176,6 +213,7 @@ internal object HyperOs4ThemeSync {
         remove("needsScan")
         remove("pausedByValidation")
         remove(VALIDATION_RESULT)
+        remove(APPLIED_PERFECT_ICONS)
     }
 
     /** Serialized by the JobService executor. Interrupted deliveries stay pending. */
@@ -190,9 +228,6 @@ internal object HyperOs4ThemeSync {
             if (!HyperOs4Environment.isSupported(context)) return true
             val requests = intents.mapNotNull { it.action }.toSet()
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (requests.any { it == REFRESH_ICONS || it == MODULE_SWITCH || it == ADOPT || it == RECOVER }) {
-                mutableStatus.value = "working"
-            }
             val state = ThemeArchiveInstaller.status(context)
             val pendingRefresh = prefs.getString(PENDING_ICON_REFRESH, null)
             val forceRefresh = pendingRefresh != null
@@ -207,9 +242,11 @@ internal object HyperOs4ThemeSync {
                 }
                 return reportRefresh(context, result, null)
             }
+            val original = ConfigManager.iconSchemeFromUi() == IconScheme.LIQUID_GLASS &&
+                ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL
             val recover = RECOVER in requests && state == ThemeArchiveStatus.CONFLICT &&
                 at(ThemeSyncStage.RECOVER_ORIGINAL) { ThemeArchiveInstaller.canRecoverMissingOriginal(context) }
-            if (recover || !inspectOnly && !ConfigManager.isEnabledFromUi()) {
+            if (recover || !inspectOnly && (!ConfigManager.isEnabledFromUi() || original)) {
                 if (recover) at(ThemeSyncStage.RECOVER_ORIGINAL) { ConfigManager.setEnabled(false) }
                 val large = at(ThemeSyncStage.RESTORE_LARGE_ICONS) { ThemeArchiveInstaller.restoreLargeIcons(context) }
                 val result = if (recover) {
@@ -256,7 +293,7 @@ internal object HyperOs4ThemeSync {
                 return true
             } else if (state == ThemeArchiveStatus.CONFLICT) {
                 val large = at(ThemeSyncStage.RESTORE_LARGE_ICONS) { ThemeArchiveInstaller.restoreLargeIcons(context) }
-                val reason = "The active archive is missing, changed, or does not match GlassIcon's saved state"
+                val reason = "The active archive is missing, changed, or does not match MonoIcon's saved state"
                 if (!reportRefresh(context, null, large, reason, state = "conflict")) return false
                 val previous = ThemeSyncReport.parse(mutableStatus.value)
                 if (previous.state == "conflict" && previous.stage != ThemeSyncStage.REFRESH_LARGE_ICONS) {
@@ -267,7 +304,7 @@ internal object HyperOs4ThemeSync {
                 return true
             } else if (prefs.getBoolean("pausedByValidation", false)) {
                 // Finish any pending refresh from a recovered transaction. An external new
-                // theme stays untouched until the user asks to apply GlassIcon to it.
+                // theme stays untouched until the user asks to apply MonoIcon to it.
                 validationDetail = describeValidationFailure(prefs.getString(VALIDATION_RESULT, null))
                 val large = at(ThemeSyncStage.RESTORE_LARGE_ICONS) { ThemeArchiveInstaller.restoreLargeIcons(context) }
                 val icons = if (large.refreshSucceeded && state == ThemeArchiveStatus.INACTIVE) {
@@ -288,8 +325,20 @@ internal object HyperOs4ThemeSync {
                 }
                 return true
             }
-            val signature = at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }
-            val packages = intents.filter { it.action == PACKAGE }.mapNotNull { it.getStringExtra("package") }.toSet()
+            if (ConfigManager.iconSchemeFromUi() == IconScheme.MATERIAL) {
+                at(ThemeSyncStage.READ_WALLPAPER) { WallpaperSourceRepository.refreshAndAwait(context, force = WALLPAPER in requests) }
+            }
+            val settings = at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4RenderSettings.current(context) }
+            if (settings.original) return false
+            val signature = HyperOs4ThemeRenderer.signature(context, settings)
+            val perfectPackages = if (settings.glassMode == null) {
+                at(ThemeSyncStage.PREPARE_RENDER) { PerfectIcons.cachedPackages(context) }
+            } else emptySet()
+            val previouslyAvailable = prefs.getStringSet(APPLIED_PERFECT_ICONS, emptySet()).orEmpty()
+            // Compare persistent cache state so an interrupted process can recover a completed download.
+            val packages = (intents.asSequence().filter { it.action == PACKAGE }
+                .mapNotNull { it.getStringExtra("package") }.toSet()) +
+                (perfectPackages - previouslyAvailable) + (previouslyAvailable - perfectPackages)
             val full = at(ThemeSyncStage.SAVE_SYNC_STATE) {
                 needsReconcile(context) || state != ThemeArchiveStatus.ACTIVE || SCAN in requests ||
                     ADOPT in requests || forceRefresh ||
@@ -311,7 +360,8 @@ internal object HyperOs4ThemeSync {
                 var archiveRefreshed = false
                 if (updateArchive) {
                     val icons = at(ThemeSyncStage.RENDER_ICONS) {
-                        HyperOs4ThemeRenderer.render(context, directory, if (full) null else packages, active)
+                        HyperOs4ThemeRenderer.render(context, directory, if (full) null else packages, perfectPackages,
+                            settings, ::current)
                     } ?: return false
                     if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
                         return false
@@ -322,14 +372,18 @@ internal object HyperOs4ThemeSync {
                 }
                 val catalog = at(ThemeSyncStage.READ_LARGE_ICON_CATALOG) { ThemeArchiveInstaller.largeIconCatalog(context) }
                 val patch = at(ThemeSyncStage.RENDER_LARGE_ICONS) {
-                    HyperOs4ThemeLargeIcons.renderPatch(context, directory, catalog, ::current)
+                    HyperOs4ThemeLargeIcons.renderPatch(context, directory, catalog, settings, ::current)
                 } ?: return false
+                if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
+                    return false
+                }
                 val large = at(ThemeSyncStage.INSTALL_LARGE_ICONS) { ThemeArchiveInstaller.applyLargeIcons(context, patch) }
                 if (!reportRefresh(context, null, large)) return false
                 if (forceRefresh && !archiveRefreshed && !large.refreshSent && !reconcileIconMode()) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) {
                     prefs.save {
                         putString("signature", signature)
+                        putStringSet(APPLIED_PERFECT_ICONS, perfectPackages)
                         if (full) remove("needsScan")
                     }
                     finishIconRefresh(prefs, pendingRefresh)

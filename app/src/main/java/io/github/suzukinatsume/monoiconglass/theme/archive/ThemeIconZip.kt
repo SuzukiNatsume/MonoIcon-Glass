@@ -17,10 +17,13 @@ internal object ThemeIconZip {
     private const val INDEX = "META-INF/monoicon-theme-v1.tsv"
     private const val SHADOW = "META-INF/monoicon-theme-alternates/"
     const val DRAWABLES = "res/drawable-xxhdpi/"
+    const val LAYER_ANIMATING = "layer_animating_icons/"
+    const val FANCY_ICONS = "fancy_icons/"
     internal const val MAX_ARCHIVE = 384L * 1024 * 1024
     private const val MAX_EXPANDED = 768L * 1024 * 1024
     private const val MAX_FILES = 32768
     private const val MAX_PNG = 8L * 1024 * 1024
+    private const val MAX_XML = 64L * 1024
     private const val MAX_INDEX = 6L * 1024 * 1024
     private val packagePattern = Regex("[a-zA-Z_][a-zA-Z_0-9]*(\\.[a-zA-Z_][a-zA-Z_0-9]*)*")
     private val digestPattern = Regex("[a-f0-9]{64}")
@@ -58,6 +61,23 @@ internal object ThemeIconZip {
         }
     }
 
+    /** Cheap cache check for a well-formed small UTF-8 XML manifest/config file. */
+    fun isRenderedXml(file: File): Boolean {
+        if (!file.isFile || file.length() !in 1..MAX_XML) return false
+        return try {
+            val head = RandomAccessFile(file, "r").use { input ->
+                val len = minOf(64L, input.length()).toInt()
+                ByteArray(len).also(input::readFully)
+            }.decodeToString().trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            head.startsWith('<')
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    fun isValidAssetFile(name: String, file: File): Boolean =
+        if (name.endsWith(".xml")) isRenderedXml(file) else isRenderedPng(file)
+
     fun writePatch(file: File, packages: Map<String, Map<String, File>>) {
         val files = buildMap {
             for ((pkg, images) in packages) {
@@ -78,7 +98,7 @@ internal object ThemeIconZip {
                 val size = image.length()
                 total += size
                 require(total <= MAX_ARCHIVE) { "Rendered icons exceed the theme patch size limit" }
-                require(isRenderedPng(image)) { "Invalid rendered PNG for ${resource.name}" }
+                require(isValidAssetFile(resource.name, image)) { "Invalid rendered theme asset for ${resource.name}" }
                 val sha = MessageDigest.getInstance("SHA-256")
                 image.inputStream().buffered().use { input ->
                     zip.putNextEntry(ZipEntry(names.getValue(resource)))
@@ -207,7 +227,9 @@ internal object ThemeIconZip {
             }
         }
         for (name in storageNames(entries.keys).values) {
-            require(zip.getEntry(name)?.size in pngHeader.size.toLong()..MAX_PNG) {
+            val maxSize = if (name.endsWith(".xml")) MAX_XML else MAX_PNG
+            val minSize = if (name.endsWith(".xml")) 1L else pngHeader.size.toLong()
+            require(zip.getEntry(name)?.size in minSize..maxSize) {
                 "GlassIcon theme archive contains a missing or invalid icon file"
             }
         }
@@ -223,7 +245,20 @@ internal object ThemeIconZip {
     }
 
     fun isValidIconPath(pkg: String, name: String): Boolean {
-        if (name.length > 1024 || !name.startsWith(DRAWABLES) || !name.endsWith(".png")) {
+        if (name.length > 1024) return false
+        if (name.startsWith(LAYER_ANIMATING) || name.startsWith(FANCY_ICONS)) {
+            val prefix = if (name.startsWith(LAYER_ANIMATING)) LAYER_ANIMATING else FANCY_ICONS
+            val pkgPrefix = "$prefix$pkg/"
+            if (!name.startsWith(pkgPrefix)) return false
+            if (!name.endsWith(".png") && !name.endsWith(".xml")) return false
+            val rel = name.removePrefix(pkgPrefix)
+            if (rel.isEmpty() || '\\' in rel || rel.any { it.isISOControl() } || !Charsets.UTF_8.newEncoder().canEncode(rel)) {
+                return false
+            }
+            val segments = rel.split('/')
+            return segments.none { it.isEmpty() || it == "." || it == ".." }
+        }
+        if (!name.startsWith(DRAWABLES) || !name.endsWith(".png")) {
             return false
         }
         val stem = name.removePrefix(DRAWABLES).removeSuffix(".png")

@@ -5,6 +5,7 @@ internal enum class ThemeSyncStage {
     DELIVER_JOB,
     CHECK_ARCHIVE,
     ADOPT_THEME,
+    READ_WALLPAPER,
     PREPARE_RENDER,
     RENDER_ICONS,
     INSTALL_ICONS,

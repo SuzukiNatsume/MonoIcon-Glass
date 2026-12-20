@@ -14,7 +14,7 @@ internal object GlassTile {
         2.65f, 2.45f, 2.25f, 2f, 1.8f, 1.6f, 1.45f, 1.3f, 1.15f, 1f, .87f, .75f,
         .62f, .51f, .42f, .34f, .27f, .21f, .16f, .11f, .07f, .04f, .02f, 0f)
 
-    private fun edge(x: Float, y: Float): Float {
+    internal fun edge(x: Float, y: Float): Float {
         val delta = abs(x - y)
         val j = delta.toInt()
         if (j >= corner.lastIndex) return min(x, y)
@@ -32,32 +32,85 @@ internal object GlassTile {
         return alpha(mix(base, ink, a / sum), sum * 255)
     }
 
-    private fun plate(mode: GlassMode, t: Float, distance: Float, vertical: Float): Int {
+    /** Screen blend keeps dark-background tiles on the exact same graphite gradient as all other dark icons. */
+    private fun screen(plate: Int, src: Int): Int {
+        fun ch(p: Int, s: Int) = p + s - (p * s + 127) / 255
+        return rgb(ch(plate.r(), src.r()), ch(plate.g(), src.g()), ch(plate.b(), src.b()))
+    }
+
+    private fun colorDiff(a: Int, b: Int) =
+        maxOf(abs(a.r() - b.r()), abs(a.g() - b.g()), abs(a.b() - b.b()))
+
+    private fun plate(mode: GlassMode, t: Float, distance: Float, vertical: Float, cornerFactor: Float): Int {
         val opaque = mode == GlassMode.COLOR_DARK
+        // Neutral frosted glass materials calibrated directly to iPadOS 27 (top=31 -> mid=22 -> bot=15).
         val base = when (mode) {
-            GlassMode.COLOR_DARK -> mix(0x212122, 0x0c0c0d, t)
-            GlassMode.LIGHT -> 0x2894dfff
-            else -> 0x92000f1c.toInt()
+            GlassMode.COLOR_DARK -> mix(0x212122, 0x0e0e0f, t)
+            GlassMode.LIGHT -> 0x26ffffff
+            else -> 0x7604060a
         }
         if (distance > 6f) return base
-        val line = (1.55f - distance).coerceIn(0f, 1f)
-        val glow = (1 - distance / 6f).coerceIn(0f, 1f)
-        val strength = if (opaque) {
-            (.47f - .17f * t) * line * vertical + .10f * glow * glow * vertical
-        } else {
-            val peak = if (mode == GlassMode.LIGHT) .23f else .18f
-            (.065f + (peak - .065f) * vertical) * line + .14f * vertical * glow * glow
+        val line = (1.28f - distance).coerceIn(0f, 1f)
+        val glow = (1f - distance / 5.5f).coerceIn(0f, 1f)
+        if (opaque) {
+            // Authentic iPadOS 27 Dark Liquid Glass rim: crisp top (~0.38) & bottom (~0.28) specular,
+            // plus subtle dark refraction edge along left/right straight walls.
+            val topBot = .38f - .10f * t
+            val rimWhite = (topBot * vertical + .14f * cornerFactor) * line + .08f * glow * glow * (vertical + .30f * cornerFactor)
+            val sideShade = (1f - vertical) * (1f - cornerFactor) * (1.1f - distance).coerceIn(0f, 1f) * .42f
+            val shaded = over(base, 0x000000, sideShade)
+            return over(shaded, 0xffffff, rimWhite)
         }
-        return over(base, if (opaque) 0xffffff else 0xc0eaff, strength)
+        val peak = if (mode == GlassMode.LIGHT) .28f else .24f
+        val rim = (.06f + (peak - .06f) * max(vertical, cornerFactor * .80f)) * (.88f + .24f * t) * line +
+            .11f * max(vertical, cornerFactor * .55f) * glow * glow
+        return over(base, 0xffffff, rim)
     }
+
+    internal fun clearInk(mode: GlassMode, position: Float): Int =
+        if (mode == GlassMode.LIGHT) mix(0xffffff, 0xeaeef2, position * position)
+        else mix(0xf2f6fa, 0xd4dce4, position * position)
+
+    internal fun clearOpacity(mode: GlassMode, position: Float): Float =
+        if (mode == GlassMode.LIGHT) .96f - .16f * position * position
+        else .90f - .20f * position * position
 
     fun render(source: GlassMask, mode: GlassMode, width: Int, height: Int): IntArray {
         require(mode != GlassMode.AUTO)
+        val prepared = if (mode == GlassMode.COLOR_DARK && !source.colorPrepared) {
+            when {
+                source.fullBleed -> source.copy(color = Exposure.forDarkFullBleed(source.color, source.size, mapStyle = source.lightField), colorPrepared = true)
+                source.retainField && source.sparseSource && source.lightField -> source.copy(
+                    color = Exposure.forGraphite(source.color, source.coverage),
+                    field = Exposure.forDarkMapBackground(source.field, source.size),
+                    colorPrepared = true,
+                )
+                source.shadedNeutral -> source.copy(color = Exposure.forShadedDarkNeutral(source.color, source.coverage), colorPrepared = true)
+                source.kind == ArtworkKind.COLOR_BACKPLATE && !source.retainField ->
+                    source.copy(color = Exposure.forColoredBackplate(source.field, source.color, source.coverage, source.size, source.darkGlyphOnColor), colorPrepared = true)
+                source.kind == ArtworkKind.ILLUSTRATION -> {
+                    var c = if (source.tintWhiteFromField) Exposure.tintFlatWhiteFromField(source.color, source.field, source.coverage, source.size) else source.color
+                    if (source.invertDarkStrokes) {
+                        c = Exposure.recoverThinDarkInk(c, source.coverage, source.size, source.field)
+                    }
+                    if (source.brightField) c = Exposure.forGraphite(c, source.coverage)
+                    source.copy(color = c, colorPrepared = true)
+                }
+                source.kind == ArtworkKind.MULTICOLOR || source.kind == ArtworkKind.SILHOUETTE -> {
+                    var c = if (source.tintWhiteFromField) Exposure.tintFlatWhiteFromField(source.color, source.field, source.coverage, source.size) else source.color
+                    if (source.invertDarkStrokes) {
+                        c = Exposure.recoverThinDarkInk(c, source.coverage, source.size, source.field)
+                    }
+                    source.copy(color = c, colorPrepared = true)
+                }
+                else -> source
+            }
+        } else source
         // Bound temporary memory for exceptionally large OEM theme assets.
         if (width.toLong() * height > 420_000 || max(width, height) > 1280) {
-            return raster(Sampling.fit(source, min(width, height)), mode, width, height)
+            return raster(Sampling.fit(prepared, min(width, height)), mode, width, height)
         }
-        val hi = Sampling.fit(source, 2 * min(width, height))
+        val hi = Sampling.fit(prepared, 2 * min(width, height))
         return Sampling.half(raster(hi, mode, width * 2, height * 2), width, height)
     }
 
@@ -70,7 +123,9 @@ internal object GlassTile {
         val shift = max(1, n / 68)
         val step = max(1, n / 136)
         val weights = source.coverage
+        val colors = source.color
         fun at(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) weights[y * n + x] else 0
+        fun colAt(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) colors[y * n + x] else 0
         for (y in 0 until height) {
             val dy = (min(y, height - 1 - y) + .5f) * unit
             val t = (y + .5f) / height
@@ -79,23 +134,42 @@ internal object GlassTile {
                 val dx = (min(x, width - 1 - x) + .5f) * unit
                 val e = edge(dx, dy)
                 if (e < -unit * .5f) continue
-                val vertical = ((dx - dy) / 30f + .5f).coerceIn(0f, 1f)
-                var pixel = plate(mode, t, e, vertical)
+                val vertical = ((dx - dy) / 28f + .5f).coerceIn(0f, 1f)
+                val cornerFactor = (1f - abs(dx - dy) / 26f).coerceIn(0f, 1f) *
+                    (1f - min(dx, dy) / 24f).coerceIn(0f, 1f)
+                var pixel = plate(mode, t, e, vertical, cornerFactor)
                 val sx = x - (width - d) / 2
                 if (sx in 0 until n && sy in 0 until n) {
                     val i = sy * n + sx
-                    val c = source.color[i]
+                    val c = colors[i]
                     if (opaque && source.retainField) {
-                        pixel = mix(pixel, source.field[i], .58f + .04f * (1f - t))
-                    } else if (opaque && source.darkField && e > 1) {
-                        pixel = mix(pixel, c, (c ushr 24) / 255f)
+                        if (source.sparseSource && source.lightField) {
+                            val rimFade = ((e - 1.0f) / 2.0f).coerceIn(0f, 1f)
+                            pixel = mix(pixel, source.field[i], .94f * rimFade)
+                        } else {
+                            pixel = mix(pixel, source.field[i], .58f + .04f * (1f - t))
+                        }
+                    } else if (!opaque && source.retainField && source.sparseSource && source.lightField && e > 1.0f) {
+                        // Subtle translucent frosted map geometry behind bright frosted foreground arrow (like iOS 27 Amap).
+                        val f = source.field[i]
+                        val isRoad = f.y() > 205 && f.chroma() < 32
+                        val mapTint = if (isRoad) 0x101822 else 0xdce6f0
+                        val mapAmt = if (isRoad) .24f else (if (mode == GlassMode.LIGHT) .22f else .16f)
+                        val rimFade = ((e - 1.0f) / 2.0f).coerceIn(0f, 1f)
+                        pixel = over(pixel, mapTint, mapAmt * rimFade)
+                    } else if (opaque && source.darkField && e > 1.2f) {
+                        // Screen-blend dark tiles over the standard graphite plate so #000000 backgrounds
+                        // seamlessly match the unified #212122 -> #0e0e0f Liquid Glass grid.
+                        val blended = screen(pixel, c)
+                        val rimFade = ((e - 1.2f) / 2.2f).coerceIn(0f, 1f)
+                        pixel = mix(pixel, blended, ((c ushr 24) / 255f) * rimFade)
                     }
                     val a = if (opaque && source.darkField) 0f else weights[i] / 255f
                     val shadow = (at(sx, sy - shift) + at(sx - shift, sy - shift) +
                         at(sx + shift, sy - shift) + at(sx, sy - shift * 2)) / 1020f
                     if (shadow > 0 && a < 1 && !(opaque && source.darkField)) {
                         val shade = if (opaque && source.coloredField) source.field[i] else 0
-                        pixel = over(pixel, shade, shadow * (if (opaque) .11f else .43f) * (1 - a))
+                        pixel = over(pixel, shade, shadow * (if (opaque) .12f else .38f) * (1 - a))
                     }
                     if (a > 0f) {
                         val above = at(sx, sy - step)
@@ -104,56 +178,110 @@ internal object GlassTile {
                         if (opaque) {
                             val ink = when {
                                 source.fullBleed -> c
+                                source.retainField && source.sparseSource && source.lightField -> c
                                 source.retainField -> mix(c, 0, .10f)
-                                source.coloredField -> {
-                                    val base = source.field[i]
-                                    // A hue-independent exposure curve preserves brand colors.
-                                    val luminance = base.y() / 255f
-                                    val gain = (1f + .55f * (.57f - luminance)) *
-                                        (1f - .21f * t * t) * (.93f + .19f * c.y() / 255f)
-                                    val lift = (1f - luminance) * .53f
-                                    fun channel(value: Int): Int =
-                                        ((value + lift * value * (1f - value / 255f)) * gain).roundToInt()
-                                    rgb(channel(base.r()), channel(base.g()), channel(base.b()))
-                                }
+                                source.kind == ArtworkKind.COLOR_BACKPLATE -> c
                                 source.kind == ArtworkKind.DARK_INK && c.chroma() < 44 ->
                                     mix(0xffffff, 0xc7c7ca, t * t)
                                 source.kind == ArtworkKind.SILHOUETTE && c.chroma() < 44 ->
                                     mix(0xffffff, 0xd8dce1, t * t)
                                 else -> c
                             }
-                            val highlight = if (source.continuousTone) .05f else .22f
-                            pixel = over(pixel, mix(ink, 0xffffff, bevel * highlight), a)
+                            // Subtle top-only specular avoids bright white outlines around dark/colored edges.
+                            val topRim = (1f - above / 255f) * a
+                            val highlight = if (source.continuousTone) .02f else .06f
+                            pixel = over(pixel, mix(ink, 0xffffff, topRim * highlight), a)
                         } else {
                             val light = mode == GlassMode.LIGHT
+                            val maxCh = maxOf(c.r(), c.g(), c.b()) / 255f
+                            val yNorm = c.y() / 255f
                             val luma = when (source.kind) {
-                                ArtworkKind.FULL_BLEED -> .20f + .8f * c.y() / 255f
-                                ArtworkKind.COLOR_BACKPLATE -> ((c.y() - 130f) / 119f).coerceIn(.40f, 1f)
-                                ArtworkKind.DARK_TILE, ArtworkKind.ILLUSTRATION -> c.y() / 255f
-                                ArtworkKind.DARK_INK -> if (c.chroma() < 45) 1f - c.y() / 255f else c.y() / 255f
+                                ArtworkKind.FULL_BLEED -> if (source.lightField) {
+                                    // Pastel map/scene tile (Amap, Apple Maps): vivid foreground markers
+                                    // pop as bright frosted white while pastel regions and white roads recede into glass.
+                                    val vivid = ((c.chroma() - 135f) / 55f).coerceIn(0f, 1f)
+                                    val road = ((c.y() - 205f) / 40f).coerceIn(0f, 1f) *
+                                        ((35f - c.chroma()) / 25f).coerceIn(0f, 1f)
+                                    val bgGlass = .24f * (1f - road) + .06f * road
+                                    bgGlass * (1f - vivid) + .94f * vivid
+                                } else {
+                                    // Match iOS 27 Clear Light / Clear Dark: true perceptual luminance
+                                    // keeps black strokes and saturated red/blue fields dark and translucent
+                                    // while bright white glyphs and banners glow as crisp frosted glass.
+                                    val whiteness = ((c.y() - 195f) / 60f).coerceIn(0f, 1f) *
+                                        ((48f - c.chroma()) / 48f).coerceIn(0f, 1f)
+                                    val baseLuma = .03f + .82f * yNorm.pow(1.45f)
+                                    baseLuma * (1f - whiteness) + .96f * whiteness
+                                }
+                                ArtworkKind.COLOR_BACKPLATE -> if (source.darkGlyphOnColor) {
+                                    ((160f - c.y()) / 150f).coerceIn(.55f, 1f)
+                                } else {
+                                    ((c.y() - 120f) / 130f).coerceIn(.50f, 1f)
+                                }
+                                ArtworkKind.DARK_TILE -> max(sqrt(yNorm), maxCh * .92f)
+                                ArtworkKind.ILLUSTRATION -> if (source.shadedNeutral) {
+                                    (.06f + .94f * yNorm).coerceIn(0f, 1f)
+                                } else {
+                                    (.10f + .90f * (.65f * yNorm + .35f * maxCh)).coerceIn(0f, 1f)
+                                }
+                                ArtworkKind.DARK_INK -> if (c.chroma() < 45) ((220f - c.y()) / 140f).coerceIn(.68f, 1f) else (.45f * yNorm + .55f * maxCh)
                                 ArtworkKind.SILHOUETTE -> 1f
                                 ArtworkKind.MULTICOLOR -> if (source.hasWhiteDetail) {
-                                    // Separate the white core from colored enamel, independent of hue.
-                                    val saturation = c.chroma() / 255f
-                                    (c.y() / 255f) * (1f - .55f * saturation)
-                                } else (c.y() * source.toneScale / 255f).coerceAtMost(1f)
+                                    val pLuma = .45f * yNorm + .55f * maxCh
+                                    val whiteness = ((c.y() - 175f) / 80f).coerceIn(0f, 1f) *
+                                        ((55f - c.chroma()) / 55f).coerceIn(0f, 1f)
+                                    (.34f + .28f * pLuma) * (1f - whiteness) + (.92f + .08f * pLuma) * whiteness
+                                } else {
+                                    val perceptual = .48f * yNorm + .52f * maxCh
+                                    val sat = c.chroma() / 255f
+                                    (.22f + .72f * perceptual * (1f - .16f * sat)).coerceIn(.24f, .96f)
+                                }
                             }
-                            // Preserve tonal ordering while raising the contrast floor of dark logos.
                             val density = when {
                                 source.continuousTone -> luma
-                                source.hasWhiteDetail && source.kind == ArtworkKind.MULTICOLOR -> .29f + .71f * luma
-                                source.multicolor -> .25f + .75f * sqrt(luma)
-                                else -> .12f + .88f * luma
+                                source.kind == ArtworkKind.MULTICOLOR -> luma
+                                else -> .14f + .86f * luma
                             }
-                            val ink = if (light) mix(0xf9ffff, 0xe0eef6, t * t)
-                                else mix(0xceffff, 0xacebf4, t * t)
-                            val opacity = if (light) .98f - .19f * t * t else .94f - .26f * t * t
+                            val ink = clearInk(mode, t)
+                            val opacity = clearOpacity(mode, t)
                             pixel = over(pixel, ink, a * density * opacity)
+
+                            // Outer silhouette bevel highlight
                             val relief = !source.multicolor || source.coloredField || source.invertDark
                             if (relief && !source.continuousTone) {
                                 val lower = (1f - at(sx, sy + 3 * step) / 255f) * a
-                                pixel = over(pixel, 0x16283a, lower * .10f)
-                                pixel = over(pixel, 0xffffff, bevel * .96f)
+                                pixel = over(pixel, 0x101820, lower * .08f)
+                                pixel = over(pixel, 0xffffff, bevel * .84f)
+                            } else if (a > .2f) {
+                                val outerRim = if (source.shadedNeutral) .72f else .48f
+                                pixel = over(pixel, 0xffffff, bevel * outerRim)
+                            }
+
+                            // Internal color/tone boundary glass specular (petals, nested shapes, lens rings, panels)
+                            if (a > .35f && (source.multicolor || source.continuousTone || source.fullBleed || source.shadedNeutral)) {
+                                val wUp = min(weights[i], at(sx, sy - step)) / 255f
+                                val wDn = min(weights[i], at(sx, sy + step)) / 255f
+                                val wLt = min(weights[i], at(sx - step, sy)) / 255f
+                                val wRt = min(weights[i], at(sx + step, sy)) / 255f
+                                val dUp = colorDiff(c, colAt(sx, sy - step)) * wUp
+                                val dDn = colorDiff(c, colAt(sx, sy + step)) * wDn
+                                val dLt = colorDiff(c, colAt(sx - step, sy)) * wLt
+                                val dRt = colorDiff(c, colAt(sx + step, sy)) * wRt
+                                val peakDiff = maxOf(dUp, dDn, dLt, dRt)
+                                if (peakDiff > 18f) {
+                                    val edgeStrength = ((peakDiff - 18f) / 96f).coerceIn(0f, 1f)
+                                    val upperBias = if (dUp >= dDn || dLt >= dRt) 1f else .70f
+                                    // On full-bleed artwork, avoid washing out thin dark ink/text/portraits
+                                    // with bright internal white bevels; keep subtle glass highlight on bright edges only.
+                                    val edgeGain = when {
+                                        source.fullBleed -> .22f * luma
+                                        source.shadedNeutral -> .72f
+                                        else -> .54f
+                                    }
+                                    if (edgeGain > .02f) {
+                                        pixel = over(pixel, 0xffffff, edgeStrength * upperBias * a * edgeGain)
+                                    }
+                                }
                             }
                         }
                     }

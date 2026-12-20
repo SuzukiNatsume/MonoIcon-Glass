@@ -21,8 +21,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url = uri("https://jitpack.io") }
     }
 }
 
-rootProject.name = "GlassIcon"
+rootProject.name = "SukaIcon"
 include(":app")

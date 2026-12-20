@@ -58,7 +58,7 @@ object ThemeArchiveInstaller {
         }
         val apk = context.applicationInfo.sourceDir
         require(apk.startsWith("/data/app/") && apk.endsWith("/base.apk") && File(apk).canonicalPath == apk) {
-            "Cannot locate the installed GlassIcon APK for the root helper"
+            "Cannot locate the installed MonoIcon APK for the root helper"
         }
         val quotedApk = "'" + apk.replace("'", "'\\''") + "'"
         val command = """echo $ENTERED
@@ -77,7 +77,7 @@ object ThemeArchiveInstaller {
             }
             val (code, lines) = run
             lines.lineSequence().filter { it.startsWith(WARNING) }.forEach {
-                logw("GlassIcon.Theme", it.removePrefix(WARNING))
+                logw("MonoIcon.Theme", it.removePrefix(WARNING))
             }
             val reply = ThemeArchiveProtocol.reply(code, lines, enteredRootShell(output, lines))
             inspect?.invoke(output)
