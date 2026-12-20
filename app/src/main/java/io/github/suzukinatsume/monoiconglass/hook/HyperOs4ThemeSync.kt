@@ -20,6 +20,7 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveResult
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveStatus
 import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
+import io.github.suzukinatsume.monoiconglass.ui.restartScopedApps
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
@@ -44,6 +45,7 @@ internal object HyperOs4ThemeSync {
     private const val APPLIED_PERFECT_ICONS = "appliedPerfectIcons"
     private const val PREFS = "hyperos4-theme-sync"
     private const val PENDING_ICON_REFRESH = "pendingIconRefresh"
+    private const val PENDING_SYSTEM_UI_RESTART = "pendingSystemUiRestart"
     private const val JOB = 0x4d495448
     private val mutableStatus = MutableStateFlow("waiting")
     private val mutableConflict = MutableStateFlow(false)
@@ -63,7 +65,9 @@ internal object HyperOs4ThemeSync {
             val moduleSwitch = key == "enabled"
             if (key != "ui_language" && key != "notification_icons" &&
                 (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
-                enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE)
+                val schemeChanged = key == ConfigManager.KEY_ICON_SCHEME || key == ConfigManager.KEY_GLASS
+                enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE,
+                    restartSystemUi = moduleSwitch || (schemeChanged && ConfigManager.isEnabledFromUi()))
             }
         }
         WallpaperSourceRepository.addListener {
@@ -106,11 +110,20 @@ internal object HyperOs4ThemeSync {
 
     fun requestIconRefresh(context: Context): Boolean =
         HyperOs4Environment.isSupported(context) && ConfigManager.isEnabledFromUi() &&
-            ConfigManager.xposedService() != null && !conflict.value && enqueue(context, REFRESH_ICONS)
+            ConfigManager.xposedService() != null && !conflict.value && enqueue(context, REFRESH_ICONS, restartSystemUi = true)
 
-    fun enqueue(context: Context, reason: String, packageName: String? = null, validationResult: String? = null): Boolean {
+    fun enqueue(
+        context: Context,
+        reason: String,
+        packageName: String? = null,
+        validationResult: String? = null,
+        restartSystemUi: Boolean = false,
+    ): Boolean {
         return try {
-            if (reason == REFRESH_ICONS) recordIconRefresh(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+            if (reason == REFRESH_ICONS || restartSystemUi) {
+                recordRefreshActions(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
+                    refresh = reason == REFRESH_ICONS, restart = restartSystemUi)
+            }
             val intent = Intent(reason).putExtra("package", packageName).putExtra(VALIDATION_RESULT, validationResult)
             val info = JobInfo.Builder(JOB, ComponentName(context, HyperOs4ThemeJob::class.java))
                 .setOverrideDeadline(1500).build()
@@ -196,9 +209,20 @@ internal object HyperOs4ThemeSync {
     }
 
     @Synchronized
-    private fun recordIconRefresh(prefs: SharedPreferences) {
-        // Retain the request even if JobScheduler rejects or exhausts delivery.
-        prefs.save { putString(PENDING_ICON_REFRESH, UUID.randomUUID().toString()) }
+    private fun recordRefreshActions(prefs: SharedPreferences, refresh: Boolean, restart: Boolean) {
+        // Retain user actions across retries. Wallpaper and SystemUI startup events never request a restart.
+        val request = UUID.randomUUID().toString()
+        prefs.save {
+            if (refresh) putString(PENDING_ICON_REFRESH, request)
+            if (restart) putString(PENDING_SYSTEM_UI_RESTART, request)
+        }
+    }
+
+    @Synchronized
+    private fun takeSystemUiRestart(prefs: SharedPreferences, request: String?): Boolean {
+        if (request == null || prefs.getString(PENDING_SYSTEM_UI_RESTART, null) != request) return false
+        prefs.save { remove(PENDING_SYSTEM_UI_RESTART) }
+        return true
     }
 
     @Synchronized
@@ -231,6 +255,16 @@ internal object HyperOs4ThemeSync {
             val state = ThemeArchiveInstaller.status(context)
             val pendingRefresh = prefs.getString(PENDING_ICON_REFRESH, null)
             val forceRefresh = pendingRefresh != null
+            val pendingRestart = prefs.getString(PENDING_SYSTEM_UI_RESTART, null)
+            fun publishCompletion(state: String) {
+                if (active() && takeSystemUiRestart(prefs, pendingRestart) &&
+                    !restartScopedApps(context, listOf("com.android.systemui"))) {
+                    report(context, "refresh", ThemeSyncStage.RESTART_SYSTEM_UI,
+                        "The icon theme was saved. Android could not restart System UI.")
+                } else {
+                    report(context, state)
+                }
+            }
             val inspectOnly = !forceRefresh && requests.all { it == CHECK || it == VALIDATION }
             val checkIconMode = forceRefresh || MODULE_SWITCH in requests || CHECK in requests
             fun shouldReconcileIconMode() =
@@ -255,7 +289,7 @@ internal object HyperOs4ThemeSync {
                 at(ThemeSyncStage.SAVE_SYNC_STATE) { prefs.clearSyncState() }
                 if (!reportRefresh(context, result, large)) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) { finishIconRefresh(prefs, pendingRefresh) }
-                report(context, "inactive")
+                publishCompletion("inactive")
                 return true
             }
             if (ADOPT in requests) {
@@ -348,6 +382,7 @@ internal object HyperOs4ThemeSync {
             if (!updateArchive && LARGE !in requests) {
                 if (shouldReconcileIconMode() && !reconcileIconMode()) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) { finishIconRefresh(prefs, pendingRefresh) }
+                if (pendingRestart != null) publishCompletion("active")
                 return true
             }
             if (!active()) return false
@@ -388,7 +423,7 @@ internal object HyperOs4ThemeSync {
                     }
                     finishIconRefresh(prefs, pendingRefresh)
                 }
-                report(context, "active")
+                publishCompletion("active")
                 true
             } finally {
                 directory.deleteRecursively()

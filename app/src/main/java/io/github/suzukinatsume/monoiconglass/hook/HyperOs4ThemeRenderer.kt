@@ -166,7 +166,7 @@ internal object HyperOs4ThemeRenderer {
                 touchscreen, keyboard, keyboardHidden, hardKeyboardHidden, navigation, navigationHidden,
                 fontScale, fontWeightAdjustment, grammaticalGender).joinToString("/")
         }
-        val common = digest("monoicon-dual-192-v1", Build.FINGERPRINT, module.longVersionCode.toString(),
+        val common = digest("monoicon-dual-192-v2", Build.FINGERPRINT, module.longVersionCode.toString(),
             module.lastUpdateTime.toString(), qualifiers)
         val glassMode = settings.glassMode
         if (settings.original) return digest(common, "original")

@@ -178,6 +178,7 @@ private fun themeSyncStageText(stage: ThemeSyncStage, language: UiLanguage): Str
         ThemeSyncStage.RENDER_ICONS -> word("生成普通图标", "通常のアイコンを生成しています", "Rendering standard icons")
         ThemeSyncStage.INSTALL_ICONS -> word("写入普通图标", "通常のアイコンを書き込んでいます", "Installing standard icons")
         ThemeSyncStage.REFRESH_ICONS -> word("刷新普通图标", "通常のアイコンを更新しています", "Refreshing standard icons")
+        ThemeSyncStage.RESTART_SYSTEM_UI -> word("重启系统界面", "システム UI を再起動", "Restarting System UI")
         ThemeSyncStage.READ_LARGE_ICON_CATALOG -> word("读取大图标列表", "大型アイコンの一覧を読み取っています", "Reading the large icon catalog")
         ThemeSyncStage.RENDER_LARGE_ICONS -> word("生成大图标", "大型アイコンを生成しています", "Rendering large icons")
         ThemeSyncStage.INSTALL_LARGE_ICONS -> word("写入大图标", "大型アイコンを書き込んでいます", "Installing large icons")

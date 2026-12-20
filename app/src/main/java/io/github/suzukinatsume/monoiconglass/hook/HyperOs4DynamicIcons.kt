@@ -22,7 +22,6 @@ internal object HyperOs4DynamicIcons {
         File("/product/media/theme/default/dynamicicons"),
         File("/system/media/theme/default/dynamicicons"),
     )
-    private val pngName = Regex("[A-Za-z0-9_-]+\\.png")
 
     class Catalog private constructor(private val zip: ZipFile?) : AutoCloseable {
         override fun close() { zip?.close() }
@@ -38,7 +37,7 @@ internal object HyperOs4DynamicIcons {
                         id,
                         readXml(resources, "${path}manifest.xml"),
                         resources.entries().asSequence().map { it.name }.filter {
-                            it.startsWith(path) && pngName.matches(it.removePrefix(path))
+                            it.startsWith(path) && DynamicIconLayout.assetName.matches(it.removePrefix(path))
                         }.associateBy { it.removePrefix(path) },
                     )
                 }
@@ -90,6 +89,7 @@ internal object HyperOs4DynamicIcons {
             val plate = File(dir, "glass_plate.png")
             val empty = GlassMask(8, IntArray(64), IntArray(64), IntArray(64), false, false,
                 false, false, false, 1f)
+            val contour by lazy { GlassTile.render(empty, GlassMode.COLOR_DARK, layout.width, layout.height) }
             writePng(plate, GlassTile.render(empty, mode, layout.width, layout.height), layout.width, layout.height)
             put("${prefix}glass_plate.png", plate)
             for ((name, sourcePath) in layout.assets) {
@@ -105,12 +105,33 @@ internal object HyperOs4DynamicIcons {
                     val height = bitmap.height
                     val pixels = IntArray(width * height)
                     bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-                    writePng(file, styleLayer(pixels, mode), width, height)
+                    val styled = styleLayer(pixels, mode)
+                    if (name in layout.clipToViewport && width == layout.originalWidth && height == layout.originalHeight) {
+                        clipCenteredArtwork(styled, width, height, contour, layout.width, layout.height)
+                    }
+                    writePng(file, styled, width, height)
                 } finally {
                     bitmap.recycle()
                 }
                 put(prefix + name, file)
             }
+        }
+    }
+
+    internal fun clipCenteredArtwork(
+        pixels: IntArray, width: Int, height: Int, contour: IntArray, viewportWidth: Int, viewportHeight: Int,
+    ) {
+        val offsetX = (width - viewportWidth) / 2
+        val offsetY = (height - viewportHeight) / 2
+        for (index in pixels.indices) {
+            val x = index % width - offsetX
+            val y = index / width - offsetY
+            val clip = if (x in 0 until viewportWidth && y in 0 until viewportHeight) {
+                contour[y * viewportWidth + x] ushr 24
+            } else 0
+            val pixel = pixels[index]
+            val alpha = ((pixel ushr 24) * clip + 127) / 255
+            pixels[index] = if (alpha == 0) 0 else (pixel and 0xffffff) or (alpha shl 24)
         }
     }
 

@@ -20,8 +20,9 @@ internal object DynamicIconLayout {
         val originalHeight: Int,
         val backing: String,
         val assets: Map<String, String>,
+        val clipToViewport: Set<String>,
     )
-    private val name = Regex("[A-Za-z0-9_-]+\\.png")
+    internal val assetName = Regex("[A-Za-z0-9_+°-]+\\.png")
     private val literalColor = Regex("#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
     private val simpleId = Regex("[0-9]{1,3}")
 
@@ -75,13 +76,17 @@ internal object DynamicIconLayout {
         val commands = doc.createElement("ExternalCommands")
         val triggers = linkedMapOf<String, Element>()
         val assets = linkedMapOf<String, String>()
+        val clipToViewport = mutableSetOf<String>()
+        val globalElements = setOf("Var", "VariableBinders")
         for (layer in layers) {
             val manifest = layer.manifest
             require(manifest.tagName == "Icon" && manifest.getAttribute("width").toInt() == sourceWidth &&
                 manifest.getAttribute("height").toInt() == sourceHeight &&
                 manifest.getAttribute("screenWidth") == base.manifest.getAttribute("screenWidth"))
             for (element in manifest.children()) {
-                if (element.tagName == "ExternalCommands") {
+                if (element.tagName in globalElements) {
+                    root.appendChild(doc.importNode(element, true))
+                } else if (element.tagName == "ExternalCommands") {
                     for (trigger in element.children()) {
                         require(trigger.tagName == "Trigger" && trigger.hasAttribute("action"))
                         // The stock layers use the same global frame-rate triggers. Start
@@ -96,30 +101,47 @@ internal object DynamicIconLayout {
         root.appendChild(doc.createElement("Image").apply { setAttribute("src", "glass_plate.png") })
         for (layer in layers.drop(1)) {
             for (element in layer.manifest.children()) {
-                if (element.tagName == "ExternalCommands") continue
-                require(element.tagName == "Image" || element.tagName == "Text") {
-                    "Unsupported MAML element ${element.tagName}"
-                }
+                if (element.tagName == "ExternalCommands" || element.tagName in globalElements) continue
                 val draw = doc.importNode(element, true) as Element
                 draw.setAttribute("x", offset(draw.getAttribute("x"), offsetX))
                 draw.setAttribute("y", offset(draw.getAttribute("y"), offsetY))
-                if (draw.tagName == "Image") {
-                    val src = draw.getAttribute("src")
-                    require(name.matches(src))
-                    val rename = "l${layer.id}_"
-                    draw.setAttribute("src", rename + src)
-                    val variants = if (draw.hasAttribute("srcid")) {
-                        val pattern = Regex(Regex.escape(src.removeSuffix(".png")) + "_[0-9]+\\.png")
-                        layer.assets.filterKeys { pattern.matches(it) }
-                    } else mapOf(src to requireNotNull(layer.assets[src]))
-                    require(variants.isNotEmpty())
-                    variants.forEach { (file, path) -> assets[rename + file] = path }
-                }
+                val centered = element.tagName == "Image" && !element.hasAttribute("srcid") &&
+                    element.getAttribute("align") == "center" && element.getAttribute("alignV") == "center" &&
+                    element.getAttribute("x").filterNot(Char::isWhitespace) == "$sourceWidth/2" &&
+                    element.getAttribute("y").filterNot(Char::isWhitespace) == "$sourceHeight/2" &&
+                    listOf("rotation", "scale", "scaleX", "scaleY", "w", "h").none(element::hasAttribute)
+                rewriteArtwork(draw, layer, assets)
+                if (centered) clipToViewport += draw.getAttribute("src")
                 root.appendChild(draw)
             }
         }
         require(assets.isNotEmpty())
-        return Flattened(root, width, height, sourceWidth, sourceHeight, backing, assets)
+        return Flattened(root, width, height, sourceWidth, sourceHeight, backing, assets, clipToViewport)
+    }
+
+    private fun rewriteArtwork(draw: Element, layer: Layer, assets: MutableMap<String, String>) {
+        when (draw.tagName) {
+            // A group inherits the viewport translation. Its children keep their local positions.
+            "Group" -> draw.children().forEach { rewriteArtwork(it, layer, assets) }
+            "Text" -> Unit
+            "Image", "ImageChars" -> {
+                val src = draw.getAttribute("src")
+                require(assetName.matches(src))
+                val rename = "l${layer.id}_"
+                draw.setAttribute("src", rename + src)
+                val stem = Regex.escape(src.removeSuffix(".png"))
+                val variants = when {
+                    draw.tagName == "ImageChars" ->
+                        layer.assets.filterKeys { Regex("${stem}_[0-9+°-]\\.png").matches(it) }
+                    draw.hasAttribute("srcid") ->
+                        layer.assets.filterKeys { Regex("${stem}_[0-9]+\\.png").matches(it) }
+                    else -> mapOf(src to requireNotNull(layer.assets[src]))
+                }
+                require(variants.isNotEmpty())
+                variants.forEach { (file, path) -> assets[rename + file] = path }
+            }
+            else -> error("Unsupported MAML element ${draw.tagName}")
+        }
     }
 
     fun tintText(manifest: Element, ink: Int) {

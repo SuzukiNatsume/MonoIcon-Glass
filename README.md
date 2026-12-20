@@ -5,9 +5,9 @@
 SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能的基础上提供两种互斥的桌面图标方案。
 
 - **Material 3 Expressive** 使用原版 Material 2025 管线和原有的动态配色、图标来源优先级、逐应用覆盖、圆角和尺寸设置。原版的其他配色引擎也可在这里选择。
-- **Liquid Glass** 提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time。Original 恢复系统主题图标。Auto Wallpaper 根据壁纸主色明暗选择透明外观，Auto Time 在本地时间 06:00 至 18:00 使用 Clear Light，其余时间使用 Clear Dark。HyperOS 4 上读取本机图标并生成玻璃主题资源，兼容的动态日历和时钟沿用 ROM 的日期、字体和动画定义。
+- **Liquid Glass** 提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time。Original 恢复系统主题图标。Auto Wallpaper 根据壁纸主色明暗选择透明外观，Auto Time 在本地时间 06:00 至 18:00 使用 Clear Light，其余时间使用 Clear Dark。HyperOS 4 上读取本机图标并生成玻璃主题资源，兼容的动态日历、时钟和天气沿用 ROM 的数据绑定与动画定义。
 
-在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。升级原 GlassIcon 时保留当前玻璃外观。HyperOS 3 继续走原版 Material 桌面 Hook。HyperOS 4 的 Material 通知图标随 Material 方案启用。
+在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。切换图标方案、修改玻璃外观或手动刷新桌面图标时，主题同步完成后会自动重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。HyperOS 3 继续走原版 Material 桌面 Hook。HyperOS 4 的 Material 通知图标随 Material 方案启用。
 
 包名为 `io.github.suzukinatsume.monoiconglass`，可覆盖安装同签名的旧版。应用关闭了上游发布检查。原版和分支共用系统主题资源，请一次只启用一个模块。
 

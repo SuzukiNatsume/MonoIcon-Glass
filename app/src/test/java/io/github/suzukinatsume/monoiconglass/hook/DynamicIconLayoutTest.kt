@@ -54,4 +54,53 @@ class DynamicIconLayoutTest {
         assertEquals("#80def1f7", (text.item(1) as Element).getAttribute("color"))
         assertEquals("@themeColor", (text.item(2) as Element).getAttribute("color"))
     }
+    @Test fun weatherKeepsBindersAndCharacterAssetsWithOnlyOneViewportTranslation() {
+        val base = DynamicIconLayout.Layer("0",
+            parse("""<Icon width="351" height="351" screenWidth="1080"><Image src="plate.png"/></Icon>"""),
+            mapOf("plate.png" to "base/plate.png"))
+        val weather = DynamicIconLayout.Layer("1", parse("""
+            <Icon width="351" height="351" screenWidth="1080" useVariableUpdater="DateTime.Minute">
+                <Var name="last_weather_update" expression="0"/>
+                <VariableBinders>
+                    <ContentProviderBinder name="weather" uri="content://weather/actualWeatherData/4" columns="temperature">
+                        <Variable name="temperature" column="temperature"/>
+                    </ContentProviderBinder>
+                    <BroadcastBinder name="refresh" action="android.intent.action.PACKAGE_DATA_CLEARED"/>
+                </VariableBinders>
+                <ExternalCommands><Trigger action="init,resume"><BinderCommand name="weather" command="refresh"/></Trigger></ExternalCommands>
+                <Image x="351 / 2" y="351 / 2" align="center" alignV="center" src="cloud.png"/>
+                <Group visibility="#hasweather">
+                    <ImageChars x="91" y="73" src="temperature.png" string="#temperature + '°'"/>
+                </Group>
+            </Icon>
+        """.trimIndent()), listOf("cloud.png", "temperature_0.png", "temperature_-.png", "temperature_°.png")
+            .associateWith { "weather/$it" })
+
+        val layout = DynamicIconLayout.flatten(listOf(base, weather), .25)
+        val root = layout.manifest
+        assertEquals(235, layout.width)
+        assertEquals("content://weather/actualWeatherData/4",
+            (root.getElementsByTagName("ContentProviderBinder").item(0) as Element).getAttribute("uri"))
+        assertEquals("refresh", (root.getElementsByTagName("BinderCommand").item(0) as Element).getAttribute("command"))
+        val group = root.getElementsByTagName("Group").item(0) as Element
+        assertEquals("(0)-58", group.getAttribute("x"))
+        assertEquals("#hasweather", group.getAttribute("visibility"))
+        val chars = group.getElementsByTagName("ImageChars").item(0) as Element
+        assertEquals("91", chars.getAttribute("x"))
+        assertEquals("#temperature + '°'", chars.getAttribute("string"))
+        assertEquals("l1_temperature.png", chars.getAttribute("src"))
+        assertEquals("weather/temperature_-.png", layout.assets["l1_temperature_-.png"])
+        assertEquals("weather/temperature_°.png", layout.assets["l1_temperature_°.png"])
+        assertEquals(setOf("l1_cloud.png"), layout.clipToViewport)
+    }
+
+    @Test fun viewportClipsSourceWithoutIntroducingOpaquePixels() {
+        val source = IntArray(16) { 0x88445566.toInt() }
+        HyperOs4DynamicIcons.clipCenteredArtwork(source, 4, 4,
+            intArrayOf(0, 0x80000000.toInt(), 0xff000000.toInt(), 0xff000000.toInt()), 2, 2)
+        assertEquals(0, source[0])
+        assertEquals(0, source[5])
+        assertEquals(0x44445566, source[6])
+        assertEquals(0x88445566.toInt(), source[9])
+    }
 }
