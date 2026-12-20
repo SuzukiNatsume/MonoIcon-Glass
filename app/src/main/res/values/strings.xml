@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">SukaIcon</string>
+    <string name="theme_sync">Syncing home screen icons</string>
 </resources>

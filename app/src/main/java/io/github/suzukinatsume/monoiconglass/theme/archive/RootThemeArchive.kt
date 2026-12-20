@@ -10,6 +10,8 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.MARKER
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.ROOT_DENIED
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.WARNING
+import java.io.DataInputStream
+import java.io.InputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -27,8 +29,35 @@ object RootThemeArchive {
             println(MARKER + ROOT_DENIED + "Root theme helper ran without root privileges (UID $uid)")
             return
         }
-        val answer = try {
-            val verb = args.single()
+        if (args.singleOrNull() != "session") return
+        val input = DataInputStream(System.`in`.buffered())
+        println(MARKER + "READY")
+        System.out.flush()
+        // One helper per sync. Never hold the filesystem lock while awaiting the
+        // next command (the UI process may still be rendering a large patch).
+        repeat(20) {
+            if (input.read() != 1) return
+            val verb = input.readUTF()
+            val frame = ThemeSessionFrame(input, input.readLong())
+            val answer = execute(verb, frame)
+            println(MARKER + answer)
+            System.out.flush()
+            if (frame.remaining != 0L) return
+        }
+    }
+
+    private fun execute(verb: String, input: InputStream): String {
+        return try {
+            // A user switch can happen between two requests of the same sync.
+            val user = ProcessBuilder("/system/bin/cmd", "activity", "get-current-user").start()
+            try {
+                check(user.waitFor(5, TimeUnit.SECONDS) && user.exitValue() == 0 &&
+                    user.inputStream.bufferedReader().use { it.readLine() } == "0") {
+                    "Cannot verify active Android user 0"
+                }
+            } finally {
+                if (user.isAlive) user.destroyForcibly()
+            }
             require(verb in setOf("full", "force-full", "update", "restore", "status", "accept", "recoverable", "recover",
                 "reconcile-icon-mode", "refresh-icons", "large-list", "large-apply", "large-restore")) { "Unknown root theme operation" }
             val themeDir = File("/data/system/theme")
@@ -61,7 +90,7 @@ object RootThemeArchive {
                         ::syncDirectory, { refreshIcons(stateDir) }, ::readDefaultIcon, ::writeDefaultIcon)
                     store.cleanInterruptedWork()
                     when (verb) {
-                        "large-list", "large-apply", "large-restore" -> largeIcons(verb, stateDir, store)
+                        "large-list", "large-apply", "large-restore" -> largeIcons(verb, stateDir, store, input)
                         "status" -> store.status().name
                         "accept" -> {
                             store.acceptCurrentTheme()
@@ -79,7 +108,7 @@ object RootThemeArchive {
                                     val buffer = ByteArray(64 * 1024)
                                     var total = 0L
                                     while (true) {
-                                        val count = System.`in`.read(buffer)
+                                        val count = input.read(buffer)
                                         if (count == -1) break
                                         total += count
                                         require(total <= ThemeIconZip.MAX_ARCHIVE) { "Theme patch exceeds the size limit" }
@@ -99,10 +128,9 @@ object RootThemeArchive {
         } catch (e: Exception) {
             ERROR + ThemeArchiveProtocol.exceptionDetail(e)
         }
-        println(MARKER + answer)
     }
 
-    private fun largeIcons(verb: String, stateDir: File, archive: ThemeArchiveStore): String {
+    private fun largeIcons(verb: String, stateDir: File, archive: ThemeArchiveStore, input: InputStream): String {
         val desktop = File(LargeIconResources.DESKTOP)
         val store = LargeIconFileStore(desktop, File(stateDir, "large-files"), ::preserveAttributes, ::syncDirectory)
         if (verb == "large-restore") {
@@ -119,7 +147,7 @@ object RootThemeArchive {
             if (work.exists()) check(work.deleteRecursively()) { "Could not clear the previous large-icon staging directory" }
             check(work.mkdir()) { "Could not create the large-icon staging directory" }
             try {
-                LargeIconPatch.apply(System.`in`, catalog, store, work) {
+                LargeIconPatch.apply(input, catalog, store, work) {
                     if (archive.status() != ThemeArchiveStatus.ACTIVE) throw ThemeArchiveConflictException()
                     check(catalog == LargeIconResources.scan(desktop)) { "Large-icon selection changed" }
                 }

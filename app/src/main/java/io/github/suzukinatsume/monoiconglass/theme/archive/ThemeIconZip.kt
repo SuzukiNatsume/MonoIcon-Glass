@@ -100,11 +100,23 @@ internal object ThemeIconZip {
                 require(total <= MAX_ARCHIVE) { "Rendered icons exceed the theme patch size limit" }
                 require(isValidAssetFile(resource.name, image)) { "Invalid rendered theme asset for ${resource.name}" }
                 val sha = MessageDigest.getInstance("SHA-256")
-                image.inputStream().buffered().use { input ->
-                    zip.putNextEntry(ZipEntry(names.getValue(resource)))
-                    transfer(input, zip, size, sha = sha)
-                    zip.closeEntry()
+                val entry = ZipEntry(names.getValue(resource))
+                if (resource.name.endsWith(".png")) {
+                    // PNG is already compressed. STORED also survives the root-side
+                    // merge, avoiding two deflates and one inflate per image.
+                    val data = image.inputStream().use { it.readNBytes(size.toInt() + 1) }
+                    require(data.size.toLong() == size) { "Rendered PNG changed during packaging" }
+                    entry.method = ZipEntry.STORED
+                    entry.size = size
+                    entry.crc = CRC32().apply { update(data) }.value
+                    zip.putNextEntry(entry)
+                    zip.write(data)
+                    sha.update(data)
+                } else {
+                    zip.putNextEntry(entry)
+                    image.inputStream().buffered().use { transfer(it, zip, size, sha = sha) }
                 }
+                zip.closeEntry()
                 entries[resource] = hex(sha.digest())
             }
             writeIndex(zip, Index(packages.keys, entries))

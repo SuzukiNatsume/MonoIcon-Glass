@@ -63,7 +63,11 @@ internal object HyperOs4ThemeRenderer {
         val environment = environment(context, settings)
         check(directory.mkdirs() || directory.isDirectory) { "Could not access the icon rendering workspace" }
         val batchDir = Files.createTempDirectory(directory.toPath(), "icons-").toFile()
-        val cacheName = if (glassMode == null) "hyperos-material-png" else "hyperos-theme-png"
+        // Each resolved appearance prunes only its own stale revisions.
+        val cacheName = when (glassMode) {
+            null -> "hyperos-material-png"
+            else -> "hyperos-theme-png-" + glassMode.name.lowercase()
+        }
         val cache = ThemePngCache(File(context.cacheDir, cacheName), batchDir)
         val dynamicDir = File(batchDir, "dynamic")
         val output = mutableMapOf<String, Map<String, File>>()

@@ -9,6 +9,14 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "MonoIcon.ScopeRestart"
 
+// LSPosed may count intentional SystemUI exits as crashes. Leave the initial
+// boot and subsequent automatic restarts five minutes apart. Manual restarts
+// remain explicit and also reset the cooldown.
+internal fun automaticRestartAllowed(now: Long, previous: Long): Boolean {
+    val interval = 5 * 60_000L
+    return now >= interval && (previous !in 1..now || now - previous >= interval)
+}
+
 /**
  * Restarts the selected launcher and SystemUI processes. Android restarts these persistent
  * apps with the current module configuration.
@@ -19,11 +27,21 @@ private const val TAG = "MonoIcon.ScopeRestart"
  * @param packages system apps to restart.
  * @return true when the scope was restarted (or at least killed).
  */
-fun restartScopedApps(context: Context, packages: List<String>): Boolean {
+@Synchronized
+fun restartScopedApps(context: Context, packages: List<String>, automatic: Boolean = false): Boolean {
     val scope = packages.filter { it.isNotBlank() }.distinct()
     if (scope.isEmpty()) return false
     val allowed = scope.filter { it in listOf("com.miui.home", "com.android.systemui") }
     if (allowed.size != scope.size) return false
+    if ("com.android.systemui" in scope) {
+        val prefs = context.getSharedPreferences("system-ui-restarts", Context.MODE_PRIVATE)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (automatic && !automaticRestartAllowed(now, prefs.getLong("lastAttempt", 0L))) {
+            logi(TAG, "SystemUI restart suppressed during cooldown, using the theme refresh")
+            return true
+        }
+        if (!prefs.edit().putLong("lastAttempt", now).commit() && automatic) return false
+    }
     val killAll = scope.joinToString("\n") { "killall $it || exit 1" }
     val script = killAll
     for (cmd in listOf(arrayOf("su", "-M", "-c", script), arrayOf("su", "-c", script))) {

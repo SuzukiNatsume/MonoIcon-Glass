@@ -8,7 +8,12 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.WARNING
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
+import java.io.BufferedReader
+import java.io.DataOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
+import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveProtocol.MARKER
 import java.util.concurrent.TimeUnit
 
 /** Blocking module-process API. Only the installed APK path and fixed verb enter the root
@@ -39,14 +44,13 @@ object ThemeArchiveInstaller {
 
     internal fun largeIconCatalog(context: Context): List<LargeIconResources.Asset> {
         val assets = mutableListOf<LargeIconResources.Asset>()
-        val count = call(context, "large-list", inspect = { file ->
-            check(file.length() <= 4L * 1024 * 1024) { "Large-icon catalog output exceeds the size limit" }
-            file.useLines { lines -> lines.filter { it.startsWith(ASSET) }.forEach {
-                check(assets.size < LargeIconResources.MAX_FILES) { "Large-icon catalog contains too many files" }
-                assets += LargeIconPatch.parse(it.removePrefix(ASSET))
-            } }
-        }).toInt()
-        check(count == assets.size) { "Large-icon catalog is incomplete" }
+        val lines = call(context, "large-list").lines()
+        lines.dropLast(1).forEach {
+            check(assets.size < LargeIconResources.MAX_FILES) { "Large-icon catalog contains too many files" }
+            assets += LargeIconPatch.parse(it.removePrefix(ASSET))
+        }
+        val expected = lines.last().toInt()
+        check(expected == assets.size) { "Large-icon catalog is incomplete" }
         return assets
     }
 
@@ -55,76 +59,107 @@ object ThemeArchiveInstaller {
 
     internal fun restoreLargeIcons(context: Context) = ThemeArchiveProtocol.result(call(context, "large-restore"))
 
-    private fun call(context: Context, verb: String, patch: File? = null, inspect: ((File) -> Unit)? = null): String {
-        if (Process.myUid() / 100000 != 0) {
-            throw ThemeArchiveOperationException(
-                ThemeArchiveFailureKind.ROOT_SESSION, "The global system theme belongs to Android user 0",
-            )
-        }
-        val apk = context.applicationInfo.sourceDir
-        require(apk.startsWith("/data/app/") && apk.endsWith("/base.apk") && File(apk).canonicalPath == apk) {
-            "Cannot locate the installed MonoIcon APK for the root helper"
-        }
-        val quotedApk = "'" + apk.replace("'", "'\\''") + "'"
-        val command = """echo $ENTERED
-            current_user="$(/system/bin/am get-current-user)" || exit 68
-            [ "${'$'}current_user" = "0" ] || {
-                echo "Current Android user: ${'$'}current_user"
-                exit 68
-            }
-            exec env CLASSPATH=$quotedApk /system/bin/app_process /system/bin io.github.suzukinatsume.monoiconglass.theme.archive.RootThemeArchive $verb
-        """.trimIndent()
-        val output = File.createTempFile("theme-result-", ".txt", context.cacheDir)
+    private val current = ThreadLocal<Session>()
+
+    internal fun <T> withSession(context: Context, block: () -> T): T {
+        check(current.get() == null)
+        val session = Session(context)
+        current.set(session)
         try {
-            var run = invokeRoot(listOf("su", "-M", "-c", command), patch, output)
-            if (output.length() <= 4096 && ThemeRootMount.unsupportedOption(run.first, run.second, ENTERED)) {
-                run = invokeRoot(listOf("su", "-c", ThemeRootMount.guard + "\n" + command), patch, output)
-            }
-            val (code, lines) = run
-            lines.lineSequence().filter { it.startsWith(WARNING) }.forEach {
-                logw("MonoIcon.Theme", it.removePrefix(WARNING))
-            }
-            val reply = ThemeArchiveProtocol.reply(code, lines, enteredRootShell(output, lines))
-            inspect?.invoke(output)
-            return reply
+            return block()
         } finally {
-            output.delete()
+            current.remove()
+            session.close()
         }
     }
 
-    private fun invokeRoot(args: List<String>, patch: File?, output: File): Pair<Int, String> {
-        val builder = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output)
-        patch?.let(builder::redirectInput)
-        val child = try {
-            builder.start()
-        } catch (error: IOException) {
-            throw ThemeArchiveOperationException(ThemeArchiveFailureKind.ROOT_UNAVAILABLE, "Cannot start the su executable", error)
-        }
-        try {
-            if (patch == null) child.outputStream.close()
-            if (!child.waitFor(180, TimeUnit.SECONDS)) {
-                val lines = runCatching { readOutput(output, tail = true) }.getOrDefault("")
-                val entered = runCatching { enteredRootShell(output, lines) }.getOrDefault(false)
-                val operation = if (entered) "Root theme helper" else "Root shell startup"
-                val detail = ThemeArchiveProtocol.detail(lines)
-                throw ThemeArchiveOperationException(
-                    ThemeArchiveFailureKind.ROOT_TIMEOUT, "$operation timed out after 180 s. $detail".trimEnd(),
-                )
+    private fun call(context: Context, verb: String, patch: File? = null): String =
+        current.get()?.request(verb, patch) ?: withSession(context) { current.get()!!.request(verb, patch) }
+
+    /** Only fixed verbs and bounded patch bytes cross the pipe. No privileged socket
+     * or persistent daemon. A failed request is never replayed on a new connection. */
+    private class Session(private val context: Context) {
+        private val io = Executors.newSingleThreadExecutor()
+        @Volatile private var child: java.lang.Process? = null
+        private lateinit var output: DataOutputStream
+        private lateinit var reader: BufferedReader
+
+        fun request(verb: String, patch: File?): String {
+            val result = io.submit<String> {
+                if (child == null) open()
+                output.writeByte(1)
+                output.writeUTF(verb)
+                output.writeLong(patch?.length() ?: 0)
+                patch?.inputStream()?.use { it.copyTo(output, 64 * 1024) }
+                output.flush()
+                val assets = StringBuilder()
+                var line = reader.readLine()
+                while (line != null) {
+                    when {
+                        line.startsWith(WARNING) -> logw("MonoIcon.Theme", line.removePrefix(WARNING))
+                        line.startsWith(ASSET) -> {
+                            check(verb == "large-list" && assets.length + line.length < 4194304)
+                            assets.appendLine(line)
+                        }
+                        line.startsWith(MARKER) -> return@submit assets.append(
+                            ThemeArchiveProtocol.reply(0, line, true)).toString()
+                    }
+                    line = reader.readLine()
+                }
+                throw IOException("Theme helper exited during $verb")
             }
-            return child.exitValue() to readOutput(output, tail = true)
-        } finally {
-            if (child.isAlive) child.destroyForcibly()
+            return try {
+                result.get(60, TimeUnit.SECONDS)
+            } catch (e: ExecutionException) {
+                throw e.cause ?: e
+            } catch (e: TimeoutException) {
+                child?.destroyForcibly()
+                throw ThemeArchiveOperationException(ThemeArchiveFailureKind.ROOT_TIMEOUT,
+                    "Root theme operation $verb timed out after 60 s", e)
+            }
+        }
+
+        private fun open() {
+            if (Process.myUid() / 100000 != 0) throw ThemeArchiveOperationException(
+                ThemeArchiveFailureKind.ROOT_SESSION, "The global system theme belongs to Android user 0")
+            val apk = context.applicationInfo.sourceDir
+            require(apk.startsWith("/data/app/") && apk.endsWith("/base.apk") && File(apk).canonicalPath == apk)
+            val quoted = "'" + apk.replace("'", "'\\''") + "'"
+            val command = "echo $ENTERED\nexec env CLASSPATH=$quoted /system/bin/app_process /system/bin " +
+                "io.github.suzukinatsume.monoiconglass.theme.archive.RootThemeArchive session"
+            for (args in listOf(listOf("su", "-M", "-c", command),
+                listOf("su", "-c", ThemeRootMount.guard + "\n" + command))) {
+                val process = try {
+                    ProcessBuilder(args).redirectErrorStream(true).start()
+                } catch (e: IOException) {
+                    throw ThemeArchiveOperationException(ThemeArchiveFailureKind.ROOT_UNAVAILABLE, "Cannot start su", e)
+                }
+                child = process
+                reader = process.inputStream.bufferedReader()
+                val lines = StringBuilder()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line == MARKER + "READY") {
+                        output = DataOutputStream(process.outputStream.buffered())
+                        return
+                    }
+                    if (lines.length < 4096) lines.appendLine(line)
+                }
+                val code = process.waitFor()
+                val message = lines.toString()
+                if ("-M" in args && ThemeRootMount.unsupportedOption(code, message, ENTERED)) continue
+                ThemeArchiveProtocol.reply(code, message, message.contains(ENTERED))
+                error("Invalid theme session handshake")
+            }
+        }
+
+        fun close() {
+            io.shutdownNow()
+            child?.let {
+                runCatching { it.outputStream.close() }
+                if (!it.waitFor(500, TimeUnit.MILLISECONDS)) it.destroyForcibly()
+                runCatching { it.inputStream.close() }
+            }
         }
     }
-
-    private fun readOutput(output: File, tail: Boolean): String = RandomAccessFile(output, "r").use { log ->
-        val size = log.length()
-        val length = minOf(4096L, size).toInt()
-        if (tail) log.seek(size - length)
-        ByteArray(length).also(log::readFully).decodeToString()
-    }
-
-    private fun enteredRootShell(output: File, tail: String): Boolean =
-        tail.lineSequence().any { it == ENTERED || it.startsWith(ASSET) || it.startsWith(WARNING) } ||
-            output.length() > 4096 && readOutput(output, tail = false).lineSequence().any { it == ENTERED }
 }
