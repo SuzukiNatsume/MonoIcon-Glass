@@ -46,7 +46,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import java.util.Base64
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
@@ -79,44 +78,16 @@ private enum class MainTab(val icon: ImageVector) {
 }
 
 private enum class AppRoute : NavKey {
-    MAIN, LOGS, ABOUT, THEME, LAWNICONS_APPS, ICON_ROUNDNESS, ICON_SIZE, ICON_BORDER, ARTWORK_ROUNDNESS,
-    WALLPAPER_COLOR_SOURCE,
+    MAIN, LOGS, ABOUT, THEME,
 }
-private data class AppIconRoute(val app: LawniconsApp) : NavKey
 
-// Encode app metadata as separate fields so names containing separators and
-// non-ASCII text survive process recreation without re-querying the entire list.
 private val RouteSaver = listSaver<NavBackStack, String>(
-    save = { stack -> stack.map { route ->
-        when (route) {
-            is AppIconRoute -> "APP_ICON|" + route.app.let { app ->
-                listOf(app.packageName, app.label, app.identity,
-                    app.hasNativeMonochrome.toString(), app.hasLawnicons.toString(),
-                    app.hasPerfectIcons.toString()).joinToString("|") {
-                    Base64.getUrlEncoder().withoutPadding().encodeToString(it.toByteArray(Charsets.UTF_8))
-                }
-            }
-            else -> (route as AppRoute).name
-        }
-    } },
-    restore = { names -> navBackStackOf(*names.map { saved ->
-        if (saved.startsWith("APP_ICON|")) {
-            val fields = saved.removePrefix("APP_ICON|").split('|').map {
-                String(Base64.getUrlDecoder().decode(it), Charsets.UTF_8)
-            }
-            AppIconRoute(LawniconsApp(fields[0], fields[1], fields[2], fields[3].toBoolean(),
-                fields[4].toBoolean(), fields.getOrNull(5).toBoolean()))
-        } else AppRoute.valueOf(saved)
-    }.toTypedArray()) },
+    save = { stack -> stack.map { (it as AppRoute).name } },
+    restore = { names -> navBackStackOf(*names.map { AppRoute.valueOf(it) }.toTypedArray()) },
 )
 
 @Composable
-fun SettingsScreen(
-    variant: String,
-    onVariantChange: (String) -> Unit,
-    canCustomizeAppIcons: Boolean,
-    onRequestInstalledAppsPermission: (() -> Unit)?,
-) {
+fun SettingsScreen() {
     val context = LocalContext.current
     val activity = LocalActivity.current
     var language by rememberSaveable { mutableStateOf(AppLanguage.fromId(ConfigManager.getLanguageFromUi())) }
@@ -125,11 +96,6 @@ fun SettingsScreen(
     val routes = rememberSaveable(saver = RouteSaver) { navBackStackOf(AppRoute.MAIN) }
     fun open(route: AppRoute) { if (route !in routes) routes.add(route) }
     fun back() { if (routes.size > 1) routes.removeAt(routes.lastIndex) }
-    LaunchedEffect(canCustomizeAppIcons) {
-        if (!canCustomizeAppIcons) {
-            while (routes.last() == AppRoute.LAWNICONS_APPS || routes.last() is AppIconRoute) back()
-        }
-    }
     val dismiss = if (settings.swipeDismiss) {
         if (LocalLayoutDirection.current == LayoutDirection.Rtl) NavSwipeDirection.RightToLeft
         else NavSwipeDirection.LeftToRight
@@ -145,7 +111,7 @@ fun SettingsScreen(
                 entry<AppRoute>(swipeDismiss = dismiss) { route ->
                     when (route) {
                         AppRoute.MAIN -> MainPages(
-                            variant, onVariantChange, language, {
+                            language, {
                                 language = it
                                 activity?.recreate()
                             },
@@ -153,18 +119,6 @@ fun SettingsScreen(
                             onOpenLogs = { open(AppRoute.LOGS) },
                             onOpenAbout = { open(AppRoute.ABOUT) },
                             onOpenTheme = { open(AppRoute.THEME) },
-                            canCustomizeAppIcons = canCustomizeAppIcons,
-                            onRequestInstalledAppsPermission = onRequestInstalledAppsPermission,
-                            onOpenLawniconsApps = { if (canCustomizeAppIcons) open(AppRoute.LAWNICONS_APPS) },
-                            onOpenWallpaperColorSource = { open(AppRoute.WALLPAPER_COLOR_SOURCE) },
-                            onOpenParameter = { parameter ->
-                                open(when (parameter) {
-                                    IconStyleParameter.ROUNDNESS -> AppRoute.ICON_ROUNDNESS
-                                    IconStyleParameter.SIZE -> AppRoute.ICON_SIZE
-                                    IconStyleParameter.BORDER -> AppRoute.ICON_BORDER
-                                    IconStyleParameter.ARTWORK_ROUNDNESS -> AppRoute.ARTWORK_ROUNDNESS
-                                })
-                            },
                         )
                         AppRoute.LOGS -> KernelPage(title = strings.logsTitle, onBack = ::back) {
                             LogScreen(isActive = routes.last() == AppRoute.LOGS)
@@ -174,18 +128,7 @@ fun SettingsScreen(
                             title = settingsText("settings_theme"),
                             onBack = ::back,
                         ) { ThemeSettingsScreen() }
-                        AppRoute.LAWNICONS_APPS -> if (canCustomizeAppIcons) {
-                            LawniconsAppsScreen(onBack = ::back, onOpenApp = { app -> routes.add(AppIconRoute(app)) })
-                        }
-                        AppRoute.ICON_ROUNDNESS -> IconStyleParameterScreen(IconStyleParameter.ROUNDNESS, ::back)
-                        AppRoute.ICON_SIZE -> IconStyleParameterScreen(IconStyleParameter.SIZE, ::back)
-                        AppRoute.ICON_BORDER -> IconStyleParameterScreen(IconStyleParameter.BORDER, ::back)
-                        AppRoute.ARTWORK_ROUNDNESS -> IconStyleParameterScreen(IconStyleParameter.ARTWORK_ROUNDNESS, ::back)
-                        AppRoute.WALLPAPER_COLOR_SOURCE -> WallpaperColorSourceScreen(onBack = ::back)
                     }
-                }
-                entry<AppIconRoute>(swipeDismiss = dismiss) { route ->
-                    if (canCustomizeAppIcons) AppIconSettingsScreen(app = route.app, onBack = ::back)
                 }
             }
         }
@@ -222,19 +165,12 @@ private class MainPagerState(val pager: PagerState, private val scope: Coroutine
 
 @Composable
 private fun MainPages(
-    variant: String,
-    onVariantChange: (String) -> Unit,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     isActive: Boolean,
     onOpenLogs: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenTheme: () -> Unit,
-    canCustomizeAppIcons: Boolean,
-    onRequestInstalledAppsPermission: (() -> Unit)?,
-    onOpenLawniconsApps: () -> Unit,
-    onOpenParameter: (IconStyleParameter) -> Unit,
-    onOpenWallpaperColorSource: () -> Unit,
 ) {
     val strings = LocalStrings.current
     val settings by UiPreferences.state.collectAsState()
@@ -250,6 +186,7 @@ private fun MainPages(
     }
     val pagerMode = PagerInterceptionMode.entries.getOrElse(settings.pagerGestureMode) { PagerInterceptionMode.CrossAxisInterceptor }
     val intercept = pagerMode == PagerInterceptionMode.CrossAxisInterceptor
+    val allowPaging = isActive && pager.settledPage != MainTab.ICON_STYLE.ordinal
     LaunchedEffect(pager.currentPage) { mainState.syncPage() }
     BackHandler(enabled = isActive && mainState.selectedPage != 0) { mainState.select(0) }
 
@@ -293,12 +230,12 @@ private fun MainPages(
         Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {
             HorizontalPager(
                 modifier = Modifier.fillMaxSize()
-                    .pagerGestureOverride(pagerState = pager, mode = pagerMode, enabled = isActive)
+                    .pagerGestureOverride(pagerState = pager, mode = pagerMode, enabled = allowPaging)
                     .then(if (settings.floatingBottomBar && settings.glassBottomBar) Modifier.layerBackdrop(backdrop) else Modifier),
                 state = pager,
                 beyondViewportPageCount = 3,
                 overscrollEffect = null,
-                userScrollEnabled = isActive && !intercept,
+                userScrollEnabled = allowPaging && !intercept,
                 pageNestedScrollConnection = if (intercept) PagerGestureNestedScrollConnection else
                     PagerDefaults.pageNestedScrollConnection(pager, androidx.compose.foundation.gestures.Orientation.Horizontal),
                 flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = PagerNavigationSpringSpec),
@@ -310,7 +247,7 @@ private fun MainPages(
                     actions = { if (tab != MainTab.MODULE) HomeTopBarActions() },
                     bottomPadding = padding.calculateBottomPadding(),
                     pinnedContent = if (tab == MainTab.ICON_STYLE) {
-                        { GlobalIconStylePreview(variant) }
+                        { GlobalIconStylePreview() }
                     } else null,
                     modifier = Modifier.testTag("main-page-$index").then(
                         if (active) Modifier else Modifier.semantics { hideFromAccessibility() },
@@ -318,13 +255,7 @@ private fun MainPages(
                 ) {
                     when (tab) {
                         MainTab.HOME -> OverviewScreen(onOpenLogs = onOpenLogs, onOpenAbout = onOpenAbout, isActive = active)
-                        MainTab.ICON_STYLE -> IconStyleScreen(
-                            variant, onVariantChange, onOpenLawniconsApps = onOpenLawniconsApps,
-                            canCustomizeAppIcons = canCustomizeAppIcons,
-                            onRequestInstalledAppsPermission = onRequestInstalledAppsPermission,
-                            onOpenParameter = onOpenParameter,
-                            onOpenWallpaperColorSource = onOpenWallpaperColorSource,
-                        )
+                        MainTab.ICON_STYLE -> IconStyleScreen()
                         MainTab.CONFIGURATION -> ConfigurationScreen(isActive = active)
                         MainTab.MODULE -> ModuleSettingsScreen(
                             language = language,

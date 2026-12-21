@@ -8,7 +8,6 @@ import io.github.suzukinatsume.monoiconglass.BuildConfig
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.logging.LogcatLogger
 import io.github.suzukinatsume.monoiconglass.logging.logw
-import io.github.suzukinatsume.monoiconglass.theme.ThemeManager
 
 private const val TAG = "MonoIcon.Hook"
 
@@ -39,8 +38,6 @@ class IconThemeHook : XposedModule() {
             ConfigManager.initForHooks(this)
             if (!ConfigManager.isEnabled()) return
             SystemAccentHooks.install(this, isSystemUi = false)
-            if (ConfigManager.iconSchemeForHooks() !=
-                io.github.suzukinatsume.monoiconglass.config.IconScheme.LIQUID_GLASS) return
             SettingsIconHooks.install(this, param.packageName)
             return
         }
@@ -48,7 +45,6 @@ class IconThemeHook : XposedModule() {
         if (!param.isFirstPackage) return
         HookDiagnostics.start(this, param.packageName, param.packageName)
         ConfigManager.initForHooks(this)
-        ThemeManager.initForHooks(this)
 
         HookRegistry.install("HyperOs4SystemEvents", required = false) {
             HyperOs4SystemEvents.install(this)
@@ -60,14 +56,11 @@ class IconThemeHook : XposedModule() {
 
         val classLoader = param.getDefaultClassLoader()
         SystemAccentHooks.install(this, isSystemUi = true)
+        HookRegistry.install("NotificationGlass", required = false) {
+            NotificationGlassHook.install(this, classLoader)
+        }
         HookRegistry.install("SystemNotificationArtwork", required = false) {
             SystemNotificationIcons.install(this, classLoader)
-        }
-        HookRegistry.install("SystemUiNotificationIcons", required = false) {
-            SystemUiIconHooks.install(this, classLoader)
-        }
-        HookRegistry.install("SystemUiStyledIconGuard", required = false) {
-            SystemUiIconHooks.installStyledIconGuard(this, classLoader)
         }
         android.util.Log.i(TAG, "Hooks installed: ${HookRegistry.installedCount}/${HookRegistry.size}")
         android.util.Log.i(TAG, HookRegistry.statusReport())

@@ -1,137 +1,75 @@
 # SukaIcon
 
-[下载 SukaIcon 正式版](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest)
+[下载 SukaIcon 正式版](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest) · [English](#english)
 
-SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能的基础上提供两种互斥的桌面图标方案。
+SukaIcon 基于 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 构建，为 **HyperOS 4** 提供完整的 **Liquid Glass** 桌面与系统设置图标、**iOS 27 液态玻璃通知中心 / 控制中心 / 音量滑块与锁屏背景帘幕**，以及 **8 种系统强调色实时切换**。
 
-- **Material 3 Expressive** 使用原版 Material 2025 管线和原有的动态配色、图标来源优先级、逐应用覆盖、圆角和尺寸设置。原版的其他配色引擎也可在这里选择。
-- **Liquid Glass** 提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time。Original 恢复系统主题图标。Auto Wallpaper 根据壁纸主色明暗选择透明外观，Auto Time 在本地时间 06:00 至 18:00 使用 Clear Light，其余时间使用 Clear Dark。HyperOS 4 上读取本机图标并生成玻璃主题资源，兼容的动态日历、时钟和天气沿用 ROM 的数据绑定与动画定义。
+## 核心功能
 
-在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。两套方案都会在修改设置后准备图标，也可随时点击右上角「重启 SystemUI」手动重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。通知栏系统图标（如 USB 连接）随 Liquid Glass 外观实时切换；Material 通知图标随 Material 方案启用。
+- **Liquid Glass 桌面图标**：提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time 外观。Original 恢复系统主题图标；Auto Wallpaper 根据壁纸明暗自动选择透明外观；Auto Time 在本地时间 06:00–18:00 使用 Clear Light，其余时间使用 Clear Dark。支持单应用静态 2×1、1×2、2×2 大图标，兼容的动态日历、时钟和天气保留 ROM 的实时数据绑定与动画。
+- **系统设置及关联页面菜单图标**：为设置首页、小米账号、云服务、个性化、声音与触感、指纹与锁屏、隐私与安全、健康使用设备、反馈等 9 组页面提供预烘焙 Liquid Glass 菜单图标；切换回 Original 时自动恢复系统图标。
+- **iOS 27 液态玻璃通知中心、控制中心与音量滑块**：
+  - 支持将通知中心与控制中心的「液态玻璃（-100% Clear ～ 0% 默认 ～ +100% Tinted）」与「背景模糊（0% ～ 100%，默认 100%）」完全独立调节，音量滑块自动对齐控制中心。
+  - 深色模式下向 Tinted 方向调节遵循 iOS 27 亮白磨砂风格，并搭配柔和宽边距的玻璃边缘折射。
+  - 独立开关「通知下拉背景对齐锁屏」：复刻 iOS 27 下拉锁屏壁纸帘幕，支持流畅的圆角展开与通知 ↔ 控制中心横向 120Hz 过渡。
+- **8 种系统强调色实时切换（免重启 SystemUI）**：提供蓝色（系统默认）、紫色、粉色、红色、橙色、黄色、绿色、石墨色。同步 HyperOS 系统应用、控制中心快捷开关、MIUIX 液态玻璃高亮标签及类原生 / Google 系应用（Material You），与图标外观完全解耦且支持重启持久保留。
+- **通知栏系统图标**：USB 连接等系统通知图标随 Liquid Glass 外观实时切换，不随强调色偏色。
 
-**系统强调色**：在「图标样式 → 系统强调色」中独立提供 8 种强调色（蓝色为系统默认，另含紫、粉、红、橙、黄、绿、石墨色），通过原生 FabricatedOverlay 与进程内实时着色同步全部 HyperOS 系统应用、控制中心快捷开关、MIUIX 液态玻璃高亮标签及类原生 / Google 系应用（Material You），无需重启 SystemUI，且与图标方案完全解耦、支持重启持久保留。
+## 使用要求
 
-HyperOS 4 首页的「强制同步图标」默认开启。系统主题更换图标后会自动重新应用当前方案，关闭开关可在冲突时暂停同步。
-
-包名为 `io.github.suzukinatsume.monoiconglass`，可覆盖安装同签名的旧版。应用关闭了上游发布检查。原版和分支共用系统主题资源，请一次只启用一个模块。
-
-运行 `bash gradlew :app:assembleDebug :app:testDebugUnitTest` 构建和验证。下方上游说明中的发布链接指向原版 MonoIcon。
-
-## 上游说明
-
-为 HyperOS 应用换上随壁纸配色的单色图标。
-
-- [下载最新版](https://github.com/Jerrey-liang/MonoIcon/releases/latest)
-- [反馈问题](https://github.com/Jerrey-liang/MonoIcon/issues)
-- [English](#english)
-
-2.7.0 新增 Perfect Icons、可自定义的图标来源优先级和日语界面。HyperOS 4 支持切换深浅色时自动刷新桌面图标，也可手动刷新。感谢 @fitudao3788 提供日语翻译。 [PR #5](https://github.com/Jerrey-liang/MonoIcon/pull/5)
-
-## 功能
-
-- 从桌面壁纸取色，提供九种配色风格，跟随系统明暗模式。
-- 实时预览图标圆角和大小。MonoIcon 生成的图标还可调整图案圆角与白边。
-- 在「图标来源优先级」中单独开关每个来源。拖动排序手柄，或轻点手柄选择位置。新安装时依次尝试应用原生、Perfect Icons、Lawnicons 3 和 MonoIcon 生成。要为单个应用改顺序或开关来源，在「应用图标定制」中打开该应用，关闭「使用全局优先级」。
-
-## 使用前确认
-
-需要 HyperOS 4（Android 15 或更高版本）、arm64 设备、Root 权限和支持 API 102 的 LSPosed。
-
-SukaIcon 在 Android 主用户下同步系统主题图标。若当前主题提供单应用静态大图标，且桌面正在使用，SukaIcon 也可为 2×1、1×2 和 2×2 图标换色。动态大图标和应用配对图标保留原主题样式。
+- HyperOS 4（Android 15+）、arm64 设备
+- Root 权限与支持 API 102 的 LSPosed
 
 ## 安装与使用
 
-1. 从发布页下载并安装 APK。
-2. 在 LSPosed 中启用 SukaIcon，勾选「系统界面」和「系统框架」，首次启用「系统框架」后重启手机。
-3. 打开 SukaIcon，按 Root 管理器提示授权。「启用模块」默认开启。无需勾选系统桌面。
-4. 在「图标样式」选择配色和形状。系统会在图标样式变更或切换深浅色模式时刷新桌面图标。也可在主页点「刷新桌面图标」，在「运行诊断」查看同步状态。
+1. 从 [Release 页面](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest) 下载并安装 APK（包名 `io.github.suzukinatsume.monoiconglass`，可覆盖安装同签名旧版；HyperOS 3 用户请保留 [3.0.4](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/tag/v3.0.4)）。
+2. 在 LSPosed 中启用 SukaIcon，勾选「系统界面」和「系统框架」，首次启用「系统框架」后重启手机。系统桌面无需加入作用域。
+3. 打开 SukaIcon 并授予 Root 权限。「启用模块」默认开启，主页可一键申请「设置及关联应用图标」的推荐 LSPosed 作用域，也可在右上角随时手动「重启 SystemUI」。
+4. 在「图标样式」中独立调整 Liquid Glass 外观、8 种系统强调色、以及通知中心 / 控制中心液态玻璃与锁屏背景帘幕。
+5. 主页默认开启「强制同步图标」：系统主题更换图标后自动重新应用当前外观，关闭开关可在冲突时暂停同步。
 
-**全量图标和设置页**  授予应用列表权限后，主题同步会通过已有的 Root 会话读取主用户安装的包名，包括没有桌面入口的应用和系统桌面本身。缺少图标时，所有包共用当前风格的安卓机器人。系统桌面无需加入 LSPosed 作用域。
+## 排查与恢复
 
-在主页点「设置及关联应用图标」，确认 LSPosed 推荐作用域。Liquid Glass 为设置首页、小米账号、云服务、个性化、声音与触感、指纹与锁屏、隐私与安全、健康使用设备、反馈提供内置菜单图标。未知条目和其他页面保留系统图标。切回 Material 3 Expressive 或 Original 后，设置使用系统图标。点击右上角「重启 SystemUI」会刷新这组设置宿主应用并重启 SystemUI，请先保存未完成的操作。
+- 卸载或停用前，建议先在 SukaIcon 内关闭「启用模块」并等待「运行诊断」显示主题图标已恢复；若已卸载，可在系统「主题」中重新应用默认图标主题。
+- 图标同步异常时，请检查 LSPosed 作用域、Root 授权与「运行诊断」中的同步阶段及原因。
 
-需要使用 Perfect Icons 时，MonoIcon 会按包名在后台下载并缓存图标。图案取自 Perfect Icons 的前景，背景色始终由 MonoIcon 根据当前配色生成。下载期间或前景不可用时会继续尝试下一来源。所有来源都不可用时保留应用图标。[Perfect Icons 项目](https://github.com/pzcn/Perfect-Icons-Completion-Project)
+## 构建与验证
 
-在「图标样式」打开「取色来源」，可选择「仅系统取色」（默认）、「系统优先」或「仅 Root 计算」。「系统优先」在系统未提供颜色时会使用 Root 读取壁纸并计算颜色。可在「主页」查看当前模式。
-
-「图标配色引擎」在「仅 Root 计算」或「系统优先」回退到 Root 计算时可用。可选 Material 2025（默认）、Material 3（MD3）和 Android 壁纸取色。选择 Android 壁纸取色后，MonoIcon 在应用内按 Android 的算法从壁纸图片提取代表色，再用 Material 2025 生成图标配色。系统直接提供代表色时也使用 Material 2025。
-
-在「模块设置」打开「隐藏桌面图标」即可隐藏 MonoIcon 自己的图标。要恢复图标，从 LSPosed 的模块列表打开 MonoIcon，再关闭开关。首次安装时若桌面还没有图标，可从 LSPosed 打开一次。
-
-要切换到日语界面，可在「模块设置」的「语言」中选择「日本語」。
-
-如果 HyperOS 要求授权读取已安装应用列表，请在「图标样式」中授权后使用「应用图标定制」。
-
-## 已知限制与排查
-
-- 日历和时钟的普通图标使用静态图案。更换大图标形状后，若仍显示旧样式，可重启桌面。
-- 在 HyperOS 4 上卸载 MonoIcon 或在 LSPosed 停用它前，先在 MonoIcon 内关闭「启用模块」，保持 Root 授权并等待「运行诊断」显示主题图标已恢复。若已经卸载，可在 HyperOS「主题」中重新应用图标主题。
-- 在 HyperOS 4 上切换系统主题后，若同步暂停，可在「运行诊断」选择「在当前主题上应用 MonoIcon」。如果系统移除了图标主题且仍有有效备份，可选「恢复原主题图标」。从早期使用 NativeHook 的版本升级后，请重启一次手机。
-- 选定的取色来源无法提供壁纸颜色时，使用默认配色。动态壁纸的当前画面不可用时，预览会使用同一壁纸的上次画面或缩略图。没有可用图片时，显示默认背景。
-- 图标没有变化时，检查 LSPosed 作用域、Root 授权和「启用模块」。在 HyperOS 4 上，若同步失败，可在「运行诊断」的「系统主题图标」下查看同步阶段，长按原因可复制。
-
-反馈时请附上机型、系统版本、桌面版本、MonoIcon 和 LSPosed 版本、复现步骤及实际表现。若涉及 HyperOS 4 同步，请附上诊断中的同步阶段和原因。若涉及大图标，也请注明图标尺寸和系统主题。 [反馈问题](https://github.com/Jerrey-liang/MonoIcon/issues)
+```bash
+bash gradlew :app:assembleDebug :app:testDebugUnitTest
+```
 
 ## 许可
 
-MonoIcon 采用 **GPL-3.0-or-later**。 [项目许可声明](docs/LICENSE) [许可证全文](LICENSE) [第三方许可与署名](docs/THIRD_PARTY_NOTICES.md)
+本项目采用 **GPL-3.0-or-later** 许可。[项目许可声明](docs/LICENSE) · [许可证全文](LICENSE) · [第三方许可与署名](docs/THIRD_PARTY_NOTICES.md)
 
 ---
 
 ## English
 
-MonoIcon gives HyperOS apps monochrome icons that match your wallpaper.
-
-- [Download](https://github.com/Jerrey-liang/MonoIcon/releases/latest)
-- [Report an issue](https://github.com/Jerrey-liang/MonoIcon/issues)
-
-Version 2.7.0 adds Perfect Icons, configurable icon source priority and a Japanese interface. On HyperOS 4, you can refresh launcher icons manually, and they refresh automatically when you switch between light and dark modes. Thanks to @fitudao3788 for the Japanese translation. [PR #5](https://github.com/Jerrey-liang/MonoIcon/pull/5)
+SukaIcon (built upon [MonoIcon](https://github.com/Jerrey-liang/MonoIcon)) brings **Liquid Glass** launcher & Settings icons, **iOS 27 Liquid Glass Notification Center / Control Center / Volume Slider & Lockscreen Cover Sheet**, and **live 8-color System Accent switching** to **HyperOS 4**.
 
 ### Features
 
-- Use colours from your home wallpaper. Choose from nine styles that adapt to system light and dark modes.
-- Preview icon corners and size as you adjust them. For icons generated by MonoIcon, you can also adjust artwork roundness and padding.
-- Use the switches under **Icon source priority** to enable individual sources. Drag a handle to reorder a source, or tap it to choose a position. New installations try app-provided themed icons, Perfect Icons, Lawnicons 3, then MonoIcon generation. To change the order or switches for one app, open it under **App icon customization** and turn off **Use global priority**.
+- **Liquid Glass Launcher Icons**: Original, Dark, Clear Light, Clear Dark, Auto Wallpaper, and Auto Time (Clear Light from 06:00 to 18:00, Clear Dark otherwise). Supports static 2×1, 1×2, and 2×2 large icons and preserves live Calendar, Clock, and Weather bindings.
+- **Settings & Linked Page Menu Icons**: Pre-baked Liquid Glass menu icons across 9 HyperOS Settings surfaces (Settings home, Xiaomi Account, Xiaomi Cloud, Personalization, Sound & touch, Fingerprints & screen lock, Privacy & security, Healthy device usage, Feedback). Switching back to Original restores stock icons.
+- **iOS 27 Shade, Control Center & Volume Liquid Glass**:
+  - Independent Liquid Glass tint (`-100%` Clear to `0%` default to `+100%` Tinted) and background blur (`0%`–`100%`, default `100%`) sliders for Notification Center and Control Center (Volume Slider tracks Control Center).
+  - Dark-mode frosted white Tinted look with wider, softer rim refraction faithful to iOS 27.
+  - Optional **Match notification shade backdrop to lock screen** toggle (iOS 27 Lockscreen Cover Sheet) with smooth rounded pull-down curtain and 120Hz Notification ↔ Control Center crossfade.
+- **Live 8-Color System Accent (No SystemUI Restart)**: Blue (default), Purple, Pink, Red, Orange, Yellow, Green, and Graphite — synced across HyperOS system apps, Control Center quick tiles, MIUIX Liquid Glass tabs, and Material You / Google apps, persisted across reboots and completely decoupled from icon appearance.
 
 ### Requirements
 
-You need HyperOS 4 (Android 15 or newer), an arm64 device, root access and an LSPosed build that supports API 102.
+- HyperOS 4 (Android 15+), arm64 device, root access, and LSPosed with API 102 support.
 
-SukaIcon syncs system theme icons for the primary Android user. If the current theme provides static large icons for single apps and they're in use on the home screen, SukaIcon can recolour them in 2×1, 1×2 and 2×2 sizes. Dynamic and paired-app large icons keep their theme artwork.
+### Installation & Setup
 
-### Installation and setup
-
-1. Download and install the APK from the release page.
-2. Enable SukaIcon in LSPosed. Select **System UI** and **System Framework**, then reboot if you enabled **System Framework** for the first time.
-3. Open SukaIcon and grant root access when prompted. **Enable module** is on by default. Both Liquid Glass and Material 3 Expressive prepare icons automatically, and you can tap **Restart SystemUI** at the top right whenever you want to reload System UI. **System accent color** works independently of icon settings across 8 presets (syncing HyperOS system apps, Control Center, and Material You / Google apps live without restarting System UI). The launcher does not need to be in scope.
-4. Choose your colours and shape under **Icon style**. Launcher icons refresh when you change their style or switch between light and dark modes. To refresh them manually, select **Refresh launcher icons** on **Home**. Open **Diagnostics** to check sync status.
-
-Grant installed-app access to include packages without launcher entries. The existing root session lists installed package names for user 0. Packages without artwork share one Android robot per appearance. The launcher gets a themed icon without being hooked.
-
-Tap **Settings and linked app icons** to request the recommended LSPosed scopes. Liquid Glass includes menu icons for Settings home, Xiaomi Account, Xiaomi Cloud, Personalization, Sound & touch, fingerprints and screen lock, Privacy & security, Healthy device usage and Feedback. Other pages and unknown rows keep their original artwork. Material 3 Expressive and Original restore stock menus. Save any unfinished work before tapping **Restart SystemUI**, which stops these host apps and restarts System UI.
-
-MonoIcon downloads and caches Perfect Icons artwork by package name when needed. It uses the foreground artwork and draws the background with the current MonoIcon palette. If the download is pending or the foreground is unusable, MonoIcon tries the next source. If no source works, the app keeps its original icon. [Perfect Icons project](https://github.com/pzcn/Perfect-Icons-Completion-Project)
-
-Under **Icon style**, open **Wallpaper color source** to choose **System only** (default), **System first** or **Root calculation only**. With **System first**, MonoIcon uses root access to read the wallpaper and calculate its colours when Android supplies none. The selected mode appears on **Home**.
-
-**Icon colour engine** is available with **Root calculation only** or when **System first** falls back to root. Choose **Material 2025** (default), **Material 3 (MD3)** or **Android wallpaper colours**. With the Android option, MonoIcon applies Android's bitmap colour extraction locally and uses Material 2025 to generate the icon palette. MonoIcon also uses Material 2025 when the system provides the wallpaper colour directly.
-
-To hide MonoIcon's own icon, turn on **Hide launcher icon** in **Module settings**. To restore it, open MonoIcon from the LSPosed module list and turn the switch off. If the icon is absent after a fresh install, open MonoIcon once from LSPosed.
-
-To switch to Japanese, choose **日本語** in the **Language** section of **Module settings**.
-
-If HyperOS requires permission to read installed apps, grant it from **Icon style** to use **App icon customization**.
-
-### Known limits and troubleshooting
-
-- Regular Calendar and Clock icons use static artwork. If large icons keep their old shape after you change it, restart the launcher.
-- Before uninstalling MonoIcon or disabling it in LSPosed on HyperOS 4, turn off **Enable module** in MonoIcon. Keep root access enabled and wait for **Diagnostics** to show that theme icons are restored. If you already uninstalled MonoIcon, reapply your icon theme in the HyperOS Themes app.
-- If sync pauses after you switch themes on HyperOS 4, select **Apply MonoIcon to the current theme** under **Diagnostics**. If the system removed the icon theme and a valid backup is available, select **Restore original theme icons**. Reboot once after upgrading from an older version that used NativeHook.
-- MonoIcon uses its default colours when the chosen source provides no wallpaper colours. When the current live wallpaper frame is unavailable, the preview can use the last frame from the same wallpaper or its thumbnail. With no available image, it shows the default background.
-- If icons stay unchanged, check the LSPosed scopes, root permission and **Enable module**. On HyperOS 4, open **Diagnostics** and look under **System theme icons** for the failed sync stage. Long-press the cause to copy it.
-
-When reporting an issue, include your device model, OS and launcher versions, MonoIcon and LSPosed versions, steps to reproduce and what happened. For HyperOS 4 sync issues, include the stage and cause from Diagnostics. For large icon issues, include the icon size and system theme. [Report an issue](https://github.com/Jerrey-liang/MonoIcon/issues)
+1. Download and install the latest APK from [Releases](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest) (HyperOS 3 users should stay on [3.0.4](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/tag/v3.0.4)).
+2. Enable SukaIcon in LSPosed, select **System UI** and **System Framework**, and reboot if enabling **System Framework** for the first time. The launcher does not need to be in scope.
+3. Open SukaIcon and grant root access. Tap **Settings and linked app icons** on **Home** to request the recommended Settings scopes.
+4. Configure Liquid Glass appearance, System Accent color, and Notification / Control Center glass & lockscreen backdrop independently under **Icon style**.
 
 ### Licence
 
-MonoIcon is licensed under **GPL-3.0-or-later**. [Project licence notice](docs/LICENSE) [Full licence text](LICENSE) [Third-party licences and credits](docs/THIRD_PARTY_NOTICES.md)
+Licensed under **GPL-3.0-or-later**. [Project licence notice](docs/LICENSE) · [Full licence text](LICENSE) · [Third-party licences and credits](docs/THIRD_PARTY_NOTICES.md)

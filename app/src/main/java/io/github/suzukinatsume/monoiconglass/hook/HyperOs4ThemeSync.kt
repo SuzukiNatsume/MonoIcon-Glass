@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.edit
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
-import io.github.suzukinatsume.monoiconglass.config.IconScheme
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveConflictException
@@ -20,7 +19,6 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveOperation
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveResult
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveStatus
-import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
 import io.github.suzukinatsume.monoiconglass.ui.restartSystemUi
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +28,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** App-process owner. Job work items survive process death and are acknowledged after commit. */
 internal object HyperOs4ThemeSync {
@@ -46,8 +43,6 @@ internal object HyperOs4ThemeSync {
     private const val MODULE_SWITCH = "module-switch"
     private const val RECOVER = "recover"
     private const val ADOPT = "adopt"
-    private const val PERFECT_ICONS = "perfect-icons"
-    private const val APPLIED_PERFECT_ICONS = "appliedPerfectIcons"
     private const val PREFS = "hyperos4-theme-sync"
     private const val PENDING_ICON_REFRESH = "pendingIconRefresh"
     private const val APPLY_PHASE = "applyPhase"
@@ -95,7 +90,6 @@ internal object HyperOs4ThemeSync {
     private val mutableStatus = MutableStateFlow("waiting")
     private val mutableConflict = MutableStateFlow(false)
     private val mutableRecoverable = MutableStateFlow(false)
-    private val perfectIconsSyncQueued = AtomicBoolean(false)
     val canRecoverOriginal = mutableRecoverable.asStateFlow()
     val status = mutableStatus.asStateFlow()
     val conflict = mutableConflict.asStateFlow()
@@ -113,27 +107,20 @@ internal object HyperOs4ThemeSync {
         ConfigManager.addOnConfigChangedListener { key ->
             val moduleSwitch = key == "enabled"
             if (key != "ui_language" && key != "notification_icons" && key != ConfigManager.KEY_SYSTEM_ACCENT &&
+                key != ConfigManager.KEY_SHADE_BLUR &&
+                key != ConfigManager.KEY_NOTIFICATION_TINT &&
+                key != ConfigManager.KEY_CONTROL_CENTER_BLUR &&
+                key != ConfigManager.KEY_CONTROL_CENTER_TINT &&
+                key != ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP &&
                 (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
                 enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE,
                     foreground = key != null)
             }
         }
         WallpaperSourceRepository.addListener {
-            if (ConfigManager.xposedService() != null && (ConfigManager.iconSchemeFromUi() == IconScheme.MATERIAL ||
-                    ConfigManager.glassAppearance() == GlassAppearance.AUTO_WALLPAPER)) {
+            if (ConfigManager.xposedService() != null &&
+                ConfigManager.glassAppearance() == GlassAppearance.AUTO_WALLPAPER) {
                 enqueue(app, STYLE)
-            }
-        }
-        PerfectIcons.addListener {
-            if (ConfigManager.xposedService() != null && ConfigManager.isEnabledFromUi() && !conflict.value &&
-                ConfigManager.iconSchemeFromUi() == IconScheme.MATERIAL &&
-                perfectIconsSyncQueued.compareAndSet(false, true)
-            ) {
-                // Coalesce nearby downloads into one archive transaction.
-                Handler(Looper.getMainLooper()).postDelayed({
-                    perfectIconsSyncQueued.set(false)
-                    enqueue(app, PERFECT_ICONS)
-                }, 1500L)
             }
         }
         if (ConfigManager.xposedService() != null) enqueue(app, STYLE)
@@ -287,7 +274,6 @@ internal object HyperOs4ThemeSync {
         remove("needsScan")
         remove("pausedByValidation")
         remove(VALIDATION_RESULT)
-        remove(APPLIED_PERFECT_ICONS)
     }
 
     // Never serialize on this object's monitor: the UI needs it to record new
@@ -322,21 +308,20 @@ internal object HyperOs4ThemeSync {
             val pendingApply = ticket.phase == ApplyPhase.PREPARING || ticket.phase == ApplyPhase.FAILED
             val pendingRefresh = prefs.getString(PENDING_ICON_REFRESH, null)
             val forceRefresh = pendingRefresh != null
-            val original = ConfigManager.iconSchemeFromUi() == IconScheme.LIQUID_GLASS &&
-                ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL
+            val original = ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL
             // A completed restore needs no more work for routine observer events.
             // Always inspect explicit recovery, validation, integrity and retry events.
             val settled = !pendingApply && !forceRefresh && !needsReconcile(context)
             val recentSwitch = lastSwitchAt?.let { android.os.SystemClock.elapsedRealtime() - it in 0..15000L } == true
             if (original && settled && prefs.getBoolean("restored", false) &&
                 prefs.getString("status", null) == "inactive" && !prefs.contains("signature") &&
-                requests.all { it in setOf(STYLE, PACKAGE, LARGE, WALLPAPER, PERFECT_ICONS) ||
+                requests.all { it in setOf(STYLE, PACKAGE, LARGE, WALLPAPER) ||
                     (it == SCAN && recentSwitch) }) return true
             // Our SystemUI restart sends a startup scan plus config/wallpaper echoes.
             // Never suppress package changes, validation or archive integrity events.
             if (settled && recentSwitch && mutableStatus.value == "active" &&
                 requests.all { it == SCAN || it == STYLE || it == WALLPAPER } &&
-                ConfigManager.isEnabledFromUi() && ConfigManager.iconSchemeFromUi() == IconScheme.LIQUID_GLASS &&
+                ConfigManager.isEnabledFromUi() &&
                 !original && ConfigManager.glassAppearance() != GlassAppearance.AUTO_WALLPAPER &&
                 prefs.getString("signature", null) == HyperOs4ThemeRenderer.signature(context)) return true
             val state = at(ThemeSyncStage.CHECK_ARCHIVE) { ThemeArchiveInstaller.status(context) }
@@ -449,20 +434,11 @@ internal object HyperOs4ThemeSync {
                 }
                 return true
             }
-            if (ConfigManager.iconSchemeFromUi() == IconScheme.MATERIAL) {
-                at(ThemeSyncStage.READ_WALLPAPER) { WallpaperSourceRepository.refreshAndAwait(context, force = WALLPAPER in requests) }
-            }
             val settings = at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4RenderSettings.current(context) }
             if (settings.original) return false
             val signature = HyperOs4ThemeRenderer.signature(context, settings)
-            val perfectPackages = if (settings.glassMode == null) {
-                at(ThemeSyncStage.PREPARE_RENDER) { PerfectIcons.cachedPackages(context) }
-            } else emptySet()
-            val previouslyAvailable = prefs.getStringSet(APPLIED_PERFECT_ICONS, emptySet()).orEmpty()
-            // Compare persistent cache state so an interrupted process can recover a completed download.
-            val packages = (intents.asSequence().filter { it.action == PACKAGE }
-                .mapNotNull { it.getStringExtra("package") }.toSet()) +
-                (perfectPackages - previouslyAvailable) + (previouslyAvailable - perfectPackages)
+            val packages = intents.asSequence().filter { it.action == PACKAGE }
+                .mapNotNull { it.getStringExtra("package") }.toSet()
             val full = at(ThemeSyncStage.SAVE_SYNC_STATE) {
                 needsReconcile(context) || state != ThemeArchiveStatus.ACTIVE || SCAN in requests ||
                     ADOPT in requests || forceRefresh ||
@@ -487,8 +463,7 @@ internal object HyperOs4ThemeSync {
                 var archiveRefreshed = false
                 if (updateArchive) {
                     val icons = at(ThemeSyncStage.RENDER_ICONS) {
-                        HyperOs4ThemeRenderer.render(context, directory, if (full) null else packages, perfectPackages,
-                            settings, active)
+                        HyperOs4ThemeRenderer.render(context, directory, if (full) null else packages, settings, active)
                     } ?: return false
                     if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
                         return false
@@ -515,7 +490,6 @@ internal object HyperOs4ThemeSync {
                 at(ThemeSyncStage.SAVE_SYNC_STATE) {
                     prefs.save {
                         putString("signature", signature)
-                        putStringSet(APPLIED_PERFECT_ICONS, perfectPackages)
                         if (full) remove("needsScan")
                     }
                     finishIconRefresh(prefs, pendingRefresh)

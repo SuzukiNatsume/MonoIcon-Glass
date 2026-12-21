@@ -13,7 +13,6 @@ import android.os.Looper
 import io.github.libxposed.api.XposedInterface
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
-import io.github.suzukinatsume.monoiconglass.config.IconScheme
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import java.time.LocalTime
 import java.util.concurrent.atomic.AtomicBoolean
@@ -91,8 +90,7 @@ internal object HyperOs4SystemEvents {
                     val next = GlassAppearance.isDay(LocalTime.now().hour)
                     val changed = daylight != next || intent.action != Intent.ACTION_TIME_TICK
                     daylight = next
-                    if (changed && ConfigManager.iconSchemeForHooks() == IconScheme.LIQUID_GLASS &&
-                        ConfigManager.glassAppearanceForHooks() == GlassAppearance.AUTO_TIME) {
+                    if (changed && ConfigManager.glassAppearanceForHooks() == GlassAppearance.AUTO_TIME) {
                         wake(context, HyperOs4ThemeSync.STYLE)
                     }
                 }

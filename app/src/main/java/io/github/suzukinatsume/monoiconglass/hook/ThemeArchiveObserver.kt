@@ -47,15 +47,20 @@ internal object ThemeArchiveObserver {
             handler.removeCallbacks(checkArchive)
             handler.postDelayed(checkArchive, 1200)
         }
-        // Record a vendor rejection only for the exact, self-identified archive. The stock
-        // result and any exception always propagate to ThemeReceiver. Some ROMs lack this API.
+        // Bypass DRM only for the exact, self-identified archive. Other archives keep the stock
+        // result and any exception. Some ROMs lack this API.
         runCatching {
             val manager = classLoader.loadClass("miui.drm.DrmManager")
             for (method in manager.declaredMethods.filter {
                 it.name == "isLegal" && it.parameterTypes.getOrNull(1) == File::class.java &&
                     it.returnType.name == "miui.drm.DrmManager\$DrmResult"
             }) {
+                val success = requireNotNull(method.returnType.enumConstants).first { it is Enum<*> && it.name == "DRM_SUCCESS" }
                 HookRegistry.intercept(api, method) { call ->
+                    if (call.getArg(1) == icons && icons.length() in 1..ThemeIconZip.MAX_ARCHIVE &&
+                        ThemeIconZip.isManaged(icons)) {
+                        return@intercept success
+                    }
                     val result = call.proceed()
                     runCatching {
                         if (call.getArg(1) == icons && result is Enum<*> && result.name != "DRM_SUCCESS" &&

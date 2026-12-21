@@ -6,7 +6,6 @@ import io.github.suzukinatsume.monoiconglass.logging.LogStore
 import io.github.suzukinatsume.monoiconglass.logging.LogcatLogger
 import io.github.suzukinatsume.monoiconglass.logging.loge
 import io.github.suzukinatsume.monoiconglass.logging.logi
-import io.github.suzukinatsume.monoiconglass.theme.color.dynamic.PixelMonetColorEngine
 import io.github.suzukinatsume.monoiconglass.ui.settings.LauncherIconPreference
 import io.github.suzukinatsume.monoiconglass.ui.settings.PredictiveBackPreference
 import io.github.suzukinatsume.monoiconglass.ui.settings.UiPreferences
@@ -48,7 +47,6 @@ class MonoIconApplication : Application() {
 
         installCrashLogger()
         LauncherIconPreference.initialize(this)
-        PixelMonetColorEngine.init(this)
         io.github.suzukinatsume.monoiconglass.hook.HyperOs4ThemeSync.init(this)
     }
 

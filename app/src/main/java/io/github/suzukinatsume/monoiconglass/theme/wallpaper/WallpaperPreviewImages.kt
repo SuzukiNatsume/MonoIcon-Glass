@@ -1,6 +1,5 @@
 package io.github.suzukinatsume.monoiconglass.theme.wallpaper
 
-import android.app.WallpaperColors
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
@@ -10,28 +9,6 @@ import androidx.core.graphics.drawable.toBitmap
 import java.io.File
 
 internal object WallpaperPreviewImages {
-    fun androidSeedsFromBitmap(bitmap: Bitmap): List<Int> =
-        androidSeeds(WallpaperColors.fromBitmap(bitmap))
-
-    fun androidSeeds(colors: WallpaperColors?): List<Int> =
-        listOfNotNull(colors?.primaryColor, colors?.secondaryColor, colors?.tertiaryColor)
-            .map { it.toArgb() }
-            .distinct()
-
-    fun seedsFromBitmap(bitmap: Bitmap): List<Int> {
-        val maxEdge = WallpaperImagePolicy.MAX_SEED_EDGE
-        val (width, height) = WallpaperImagePolicy.dimensions(bitmap.width, bitmap.height, maxEdge, maxEdge * maxEdge)
-        val pixels = IntArray(width * height)
-        for (y in 0 until height) {
-            val sourceY = ((y + 0.5) * bitmap.height / height).toInt()
-            for (x in 0 until width) {
-                val sourceX = ((x + 0.5) * bitmap.width / width).toInt()
-                pixels[y * width + x] = bitmap.getPixel(sourceX, sourceY)
-            }
-        }
-        return WallpaperImagePolicy.seedsFromPixels(pixels)
-    }
-
     fun decode(descriptor: ParcelFileDescriptor): Bitmap? {
         if (descriptor.statSize !in 1..WallpaperImagePolicy.MAX_ENCODED_BYTES.toLong()) return null
         return decode { BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor, null, it) }

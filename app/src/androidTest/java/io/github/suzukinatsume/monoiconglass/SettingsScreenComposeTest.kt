@@ -54,11 +54,9 @@ import io.github.suzukinatsume.monoiconglass.ui.AppLanguage
 import io.github.suzukinatsume.monoiconglass.ui.AppStrings
 import io.github.suzukinatsume.monoiconglass.ui.MonoIconApp
 import io.github.suzukinatsume.monoiconglass.ui.UiLanguage
-import io.github.suzukinatsume.monoiconglass.ui.screens.WallpaperColorSourceStrings
 import io.github.suzukinatsume.monoiconglass.ui.stringsFor
 import io.github.suzukinatsume.monoiconglass.ui.systemPrefersChinese
 import io.github.suzukinatsume.monoiconglass.ui.systemPrefersJapanese
-import io.github.suzukinatsume.monoiconglass.ui.theme.paletteStyleForVariant
 import io.github.suzukinatsume.monoiconglass.ui.uiLanguage
 import io.github.suzukinatsume.monoiconglass.ui.settings.UiPreferences
 import io.github.suzukinatsume.monoiconglass.ui.settings.UiSettings
@@ -69,7 +67,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
-import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
 
 /** Navigation regression coverage for KernelSU's four-page Miuix pager. */
 @RunWith(AndroidJUnit4::class)
@@ -120,7 +117,6 @@ class SettingsScreenComposeTest {
         val language = currentStrings().uiLanguage
         val home = hasAnyAncestor(hasTestTag("main-page-0"))
         val hero = hasAnyAncestor(hasTestTag("home-status-hero"))
-        val wallpaperStrings = WallpaperColorSourceStrings(language)
         val versionLabels = when (language) {
             UiLanguage.CHINESE -> listOf("LSPosed版本", "系统界面版本", "桌面版本", "系统框架版本")
             UiLanguage.ENGLISH -> listOf("LSPosed version", "System UI version", "Launcher version", "System framework version")
@@ -130,15 +126,14 @@ class SettingsScreenComposeTest {
                 "ランチャーのバージョン",
                 "システムフレームワークのバージョン",
             )
-        } + wallpaperStrings.title
-        val modeName = wallpaperStrings.modeName(ConfigManager.wallpaperColorMode.value)
+        }
         composeRule.setContent { MonoIconApp() }
 
         composeRule.onNodeWithTag("home-status-hero").assertIsDisplayed().assertHasNoClickAction()
         val version = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         composeRule.onNode(hero and hasText(version, substring = true)).assertIsDisplayed().assertHasNoClickAction()
 
-        composeRule.onNode(home and hasText(modeName)).performScrollTo().assertIsDisplayed()
+        composeRule.onNode(home and hasText(versionLabels.last())).performScrollTo().assertIsDisplayed()
         val versionRows = versionLabels.map { composeRule.onNode(home and hasText(it)).fetchSemanticsNode() }
         assertTrue(versionRows.zipWithNext().all { (first, second) -> first.positionInRoot.y < second.positionInRoot.y })
         val removedLabels = when (language) {
@@ -147,30 +142,6 @@ class SettingsScreenComposeTest {
             UiLanguage.JAPANESE -> listOf("マネージャーのバージョン", "カーネルのバージョン", "フィンガープリント")
         }
         removedLabels.forEach { composeRule.onNode(home and hasText(it)).assertDoesNotExist() }
-    }
-
-    @Test
-    fun appIconCustomizationFollowsInstalledAppsPermission() {
-        val strings = currentStrings()
-        val granted = mutableStateOf(false)
-        composeRule.setContent {
-            MonoIconApp(canCustomizeAppIcons = granted.value, onRequestInstalledAppsPermission = { granted.value = true })
-        }
-        tab(strings.iconStyle).performClick()
-
-        val appIcons = composeRule.onNodeWithTag("open-app-icon-settings")
-        appIcons.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
-        val grant = composeRule.onNodeWithTag("grant-installed-apps-permission")
-        grant.performScrollTo().assertIsDisplayed().performClick()
-
-        grant.assertDoesNotExist()
-        appIcons.performScrollTo().assertIsDisplayed().assertHasClickAction().performClick()
-        val appPage = composeRule.onNodeWithTag("app-icon-settings-page")
-        appPage.assertIsDisplayed()
-
-        composeRule.runOnIdle { granted.value = false }
-        appPage.assertDoesNotExist()
-        appIcons.performScrollTo().assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -267,8 +238,12 @@ class SettingsScreenComposeTest {
         composeRule.setContent { MonoIconApp() }
         tab(strings.iconStyle).performClick()
         assertNavigation(strings, selectedIndex = 1)
-        // The colour engine row sits near the bottom of the scrolling page.
-        val anchor = composeRule.onNodeWithText(strings.colorEngine)
+        val anchorText = when (strings.uiLanguage) {
+            UiLanguage.CHINESE -> "控制中心背景模糊"
+            UiLanguage.ENGLISH -> "Control Center backdrop blur"
+            UiLanguage.JAPANESE -> "コントロールセンターの背景ぼかし"
+        }
+        val anchor = composeRule.onNodeWithText(anchorText)
         val unscrolledY = anchor.fetchSemanticsNode().positionInRoot.y
         anchor.performScrollTo().assertIsDisplayed()
         val originalY = anchor.fetchSemanticsNode().positionInRoot.y
@@ -521,21 +496,4 @@ class SettingsScreenComposeTest {
     private fun uiState() = uiField("mutableState").get(null) as MutableStateFlow<UiSettings>
 
     private fun uiField(name: String) = UiPreferences::class.java.getDeclaredField(name).apply { isAccessible = true }
-
-
-
-    @Test
-    fun variantIdsMapToPaletteStyles() {
-        assertEquals(ThemePaletteStyle.TonalSpot, paletteStyleForVariant("tonal_spot"))
-        assertEquals(ThemePaletteStyle.Neutral, paletteStyleForVariant("neutral"))
-        assertEquals(ThemePaletteStyle.Vibrant, paletteStyleForVariant("vibrant"))
-        assertEquals(ThemePaletteStyle.Expressive, paletteStyleForVariant("expressive"))
-        assertEquals(ThemePaletteStyle.Fidelity, paletteStyleForVariant("fidelity"))
-        assertEquals(ThemePaletteStyle.Content, paletteStyleForVariant("content"))
-        assertEquals(ThemePaletteStyle.Rainbow, paletteStyleForVariant("rainbow"))
-        assertEquals(ThemePaletteStyle.FruitSalad, paletteStyleForVariant("fruit_salad"))
-        assertEquals(ThemePaletteStyle.Monochrome, paletteStyleForVariant("monochrome"))
-        assertEquals(ThemePaletteStyle.TonalSpot, paletteStyleForVariant(null))
-        assertEquals(ThemePaletteStyle.TonalSpot, paletteStyleForVariant("nonsense"))
-    }
 }

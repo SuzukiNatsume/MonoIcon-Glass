@@ -2,6 +2,7 @@ package io.github.suzukinatsume.monoiconglass.hook
 
 import android.os.SystemClock
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 
@@ -88,7 +89,7 @@ object HookRegistry {
     }
 
     /** Records success only after libxposed accepts the interceptor. Protection is always enabled. */
-    fun intercept(api: XposedInterface, method: Method, callback: (XposedInterface.Chain) -> Any?) {
+    fun intercept(api: XposedInterface, method: Executable, callback: (XposedInterface.Chain) -> Any?) {
         val member = member(method)
         val group = installationGroup.get() ?: "RuntimeSupport"
         val candidates = entries.values.filter { it.group == group || it.name == group }
@@ -142,7 +143,7 @@ object HookRegistry {
         append("\n  total=$installedCount/$size")
     }
 
-    internal fun member(method: Method): String =
+    internal fun member(method: Executable): String =
         "${method.declaringClass.name}#${method.name}(${method.parameterTypes.joinToString(",") { it.name }})"
 
     private fun point(id: String, member: String, required: Boolean = false, group: String = id) =
@@ -151,10 +152,6 @@ object HookRegistry {
     private fun systemUiPoints(): List<HookEntry> = listOf(
         point("DiagnosticsPublisher", "android.app.Application#attach(android.content.Context)"),
         point("HyperOs4SystemEvents", "android.app.Application#attach(android.content.Context)"),
-        point("SystemUiDrawable", "com.miui.systemui.graphics.AppIconsManager#getAppIconInner(java.lang.String,int,android.content.pm.ApplicationInfo,android.content.pm.PackageManager)", group = "SystemUiNotificationIcons"),
-        point("SystemUiBitmap", "com.miui.systemui.graphics.AppIconsManager#getAppIconBitmap(int,java.lang.String)", group = "SystemUiNotificationIcons"),
-        point("SystemUiStyleDrawable", "miui.content.res.IconCustomizer#generateIconStyleDrawable(android.graphics.drawable.Drawable)", group = "SystemUiStyledIconGuard"),
-        point("SystemUiStyleDrawableBoolean", "miui.content.res.IconCustomizer#generateIconStyleDrawable(android.graphics.drawable.Drawable,boolean)", group = "SystemUiStyledIconGuard"),
     )
 
     private const val TAG = "MonoIcon.Hook"

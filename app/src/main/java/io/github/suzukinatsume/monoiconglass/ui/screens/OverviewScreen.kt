@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.rounded.CheckCircleOutline
@@ -361,8 +360,6 @@ private fun StatusHeroCard(active: Boolean, enabled: Boolean, labels: HomeLabels
 
 @Composable
 private fun SystemInfoCards(systemInfo: HomeSystemInfo, lsposedVersion: String, labels: HomeLabels) {
-    val wallpaperColorMode by ConfigManager.wallpaperColorMode.collectAsStateWithLifecycle()
-    val wallpaperColorStrings = rememberWallpaperColorSourceStrings()
     @Composable
     fun InfoText(icon: ImageVector, title: String, content: String, bottomPadding: Dp = 24.dp) {
         Row(
@@ -382,13 +379,7 @@ private fun SystemInfoCards(systemInfo: HomeSystemInfo, lsposedVersion: String, 
             InfoText(Icons.Filled.Dashboard, labels.systemUiVersion, systemInfo.systemUiVersion)
             InfoText(Icons.Filled.Home, labels.launcherVersion, systemInfo.launcherVersion)
             InfoText(Icons.Filled.DeveloperBoard, labels.systemFrameworkVersion, systemInfo.systemFrameworkVersion)
-            InfoText(Icons.Filled.Smartphone, labels.deviceModel, systemInfo.deviceModel)
-            InfoText(
-                icon = Icons.Filled.Palette,
-                title = wallpaperColorStrings.title,
-                content = wallpaperColorStrings.modeName(wallpaperColorMode),
-                bottomPadding = 0.dp,
-            )
+            InfoText(Icons.Filled.Smartphone, labels.deviceModel, systemInfo.deviceModel, bottomPadding = 0.dp)
         }
     }
 }

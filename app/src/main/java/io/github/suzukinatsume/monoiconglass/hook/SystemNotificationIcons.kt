@@ -13,11 +13,9 @@ import android.view.View
 import android.widget.ImageView
 import io.github.libxposed.api.XposedInterface
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
-import io.github.suzukinatsume.monoiconglass.config.IconScheme
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
-import io.github.suzukinatsume.monoiconglass.theme.render.ThemedIconBuilder
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
@@ -79,13 +77,10 @@ internal object SystemNotificationIcons {
                     restoreOriginal(view)
                     return@runCatching false
                 }
-                val scheme = ConfigManager.iconSchemeForHooks()
                 val resolveCtx = safeContext(view)
-                val mode: GlassMode? = if (scheme == IconScheme.LIQUID_GLASS) {
-                    ConfigManager.glassAppearanceForHooks().resolve(resolveCtx)
-                } else null
+                val mode: GlassMode? = ConfigManager.glassAppearanceForHooks().resolve(resolveCtx)
                 // In Liquid Glass Original mode, show the stock system notification icon untouched.
-                if (scheme == IconScheme.LIQUID_GLASS && mode == null) {
+                if (mode == null) {
                     restoreOriginal(view)
                     return@runCatching false
                 }
@@ -96,12 +91,12 @@ internal object SystemNotificationIcons {
                 val night = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
                 val iconId = iconKey(icon)
-                val styleKey = "${scheme.name}:${mode?.name ?: "MATERIAL"}:$night"
+                val styleKey = "${mode.name}:$night"
                 val binding = pending[view]
                 if (binding == null || binding.iconKey != iconId || binding.side != side || binding.styleKey != styleKey) {
                     val next = Binding(icon, iconId, side, styleKey)
                     pending[view] = next
-                    prepare(view, next, scheme, mode)
+                    prepare(view, next, mode)
                     return@runCatching false
                 }
                 val image = binding.bitmap ?: return@runCatching false
@@ -144,8 +139,7 @@ internal object SystemNotificationIcons {
     private fun prepare(
         view: ImageView,
         binding: Binding,
-        scheme: IconScheme,
-        mode: GlassMode?,
+        mode: GlassMode,
     ) {
         // RemoteViews-inflated notification views often use a package Context whose
         // applicationContext is null; fall back cleanly to SystemUI's Application / view context.
@@ -160,12 +154,8 @@ internal object SystemNotificationIcons {
                     ?: return@execute
                 val size = binding.side
                 val dpi = appCtx.resources.displayMetrics.densityDpi
-                val drawable = when {
-                    scheme == IconScheme.LIQUID_GLASS && mode != null -> GlassDrawable.from(source, size, mode)
-                    scheme == IconScheme.MATERIAL -> ThemedIconBuilder.build(source, null)?.drawable
-                    else -> null
-                } ?: return@execute
-                SystemUiIconHooks.rasterize(drawable, size, size, dpi)
+                val drawable = GlassDrawable.from(source, size, mode) ?: return@execute
+                rasterize(drawable, size, size, dpi)
             }.onFailure {
                 logw(TAG, "Failed to render system notification icon ${binding.iconKey}: ${it.message}")
             }.getOrNull() ?: return@execute
@@ -177,5 +167,15 @@ internal object SystemNotificationIcons {
                 }
             }
         }
+    }
+
+    private fun rasterize(drawable: Drawable, width: Int, height: Int, density: Int): Bitmap {
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        out.density = density
+        val canvas = Canvas(out)
+        drawable.setBounds(0, 0, width, height)
+        drawable.draw(canvas)
+        canvas.setBitmap(null)
+        return out
     }
 }

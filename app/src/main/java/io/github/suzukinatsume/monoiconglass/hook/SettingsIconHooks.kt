@@ -15,7 +15,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import io.github.libxposed.api.XposedInterface
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
-import io.github.suzukinatsume.monoiconglass.config.IconScheme
 import io.github.suzukinatsume.monoiconglass.hook.SettingsTargets.Page
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import java.util.WeakHashMap
@@ -40,8 +39,7 @@ internal object SettingsIconHooks {
                 val host = chain.thisObject as Activity
                 val previous = screens.remove(host)
                 runCatching {
-                    if (host.packageName != pkg || !ConfigManager.isEnabled() ||
-                        ConfigManager.iconSchemeForHooks() != IconScheme.LIQUID_GLASS) return@runCatching
+                    if (host.packageName != pkg || !ConfigManager.isEnabled()) return@runCatching
                     val page = SettingsTargets.page(pkg, host.javaClass.name) ?: return@runCatching
                     val mode = ConfigManager.glassAppearanceForHooks().resolve(host) ?: return@runCatching
                     val night = (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==

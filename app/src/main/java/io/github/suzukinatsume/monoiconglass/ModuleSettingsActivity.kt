@@ -15,7 +15,6 @@ import io.github.suzukinatsume.monoiconglass.hook.HyperOs4ThemeSync
 import io.github.suzukinatsume.monoiconglass.hook.HyperOs4Environment
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.logging.logi
-import io.github.suzukinatsume.monoiconglass.theme.color.dynamic.PixelMonetColorEngine
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
 import io.github.suzukinatsume.monoiconglass.ui.MonoIconApp
 import io.github.suzukinatsume.monoiconglass.ui.settings.InstalledAppsPermission
@@ -56,21 +55,13 @@ class ModuleSettingsActivity : ComponentActivity() {
         // Phase 4.1: bind the module-process SharedPreferences so the UI
         // switch writes the same file the launcher hook process reads.
         ConfigManager.init(applicationContext)
-        // The settings theme derives its seed from this engine, and the engine
-        // returns its hard-coded fallback until it has a Context. It is initialised
-        // by the launcher-side hooks, which never run in this process, so without
-        // this call the UI palette is always the fallback blue and never the
-        // wallpaper's colour.
-        PixelMonetColorEngine.init(applicationContext)
+        WallpaperSourceRepository.init(applicationContext)
         // Request the wallpaper surface behind the settings window so live wallpapers stay capturable.
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         enableEdgeToEdge()
         installedAppsGranted = InstalledAppsPermission.isGranted(this)
         setContent {
-            MonoIconApp(
-                canCustomizeAppIcons = installedAppsGranted,
-                onRequestInstalledAppsPermission = ::requestInstalledAppsPermission,
-            )
+            MonoIconApp()
         }
     }
 

@@ -47,16 +47,3 @@ fun MonoIconTheme(
         CompositionLocalProvider(LocalContentColor provides MiuixTheme.colorScheme.onBackground) { content() }
     }
 }
-
-internal fun paletteStyleForVariant(variantId: String?): ThemePaletteStyle =
-    when (variantId?.trim()?.lowercase()) {
-        "monochrome" -> ThemePaletteStyle.Monochrome
-        "neutral" -> ThemePaletteStyle.Neutral
-        "vibrant" -> ThemePaletteStyle.Vibrant
-        "expressive" -> ThemePaletteStyle.Expressive
-        "fidelity" -> ThemePaletteStyle.Fidelity
-        "content" -> ThemePaletteStyle.Content
-        "rainbow" -> ThemePaletteStyle.Rainbow
-        "fruit_salad" -> ThemePaletteStyle.FruitSalad
-        else -> ThemePaletteStyle.TonalSpot
-    }

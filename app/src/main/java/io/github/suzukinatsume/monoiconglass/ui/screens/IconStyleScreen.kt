@@ -2,135 +2,100 @@
 // Source revision: 2fe188310309bd7a7c9b5a80beed6f14469c6cd2.
 package io.github.suzukinatsume.monoiconglass.ui.screens
 
-import io.github.suzukinatsume.monoiconglass.config.IconScheme
-import io.github.suzukinatsume.monoiconglass.config.IconSourceChain
-import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
-import io.github.suzukinatsume.monoiconglass.config.SystemAccent
-import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
-import io.github.suzukinatsume.monoiconglass.ui.restartSettingsHosts
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.delay
-import java.time.LocalTime
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.BorderOuter
-import androidx.compose.material.icons.rounded.RoundedCorner
-import androidx.compose.material.icons.rounded.DesignServices
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
-import io.github.suzukinatsume.monoiconglass.theme.color.dynamic.Material2025ColorEngine
-import io.github.suzukinatsume.monoiconglass.theme.color.dynamic.IconColorEngineId
+import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
+import io.github.suzukinatsume.monoiconglass.config.SystemAccent
+import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSnapshot
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
 import io.github.suzukinatsume.monoiconglass.ui.LocalStrings
 import io.github.suzukinatsume.monoiconglass.ui.UiLanguage
+import io.github.suzukinatsume.monoiconglass.ui.restartSettingsHosts
 import io.github.suzukinatsume.monoiconglass.ui.uiLanguage
-import io.github.suzukinatsume.monoiconglass.logging.logi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Card
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import java.time.LocalTime
 import kotlin.math.roundToInt
 
-private const val TAG = "MonoIcon.Settings"
-
 /**
- * Icon style settings and decoupled system accent color picker.
- * Icon changes prepare the HyperOS icon archive independently; accent switches apply live
- * without restarting SystemUI.
+ * Liquid Glass icon, notification/control-center glass, and decoupled system accent settings.
  */
 @Composable
 fun IconStyleScreen(
-    variant: String,
-    onVariantChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onTitleBottomPositioned: ((Int) -> Unit)? = null,
-    onOpenLawniconsApps: () -> Unit = {},
-    onOpenParameter: (IconStyleParameter) -> Unit = {},
-    onOpenWallpaperColorSource: () -> Unit = {},
     wallpaperSnapshot: WallpaperSnapshot? = null,
-    canCustomizeAppIcons: Boolean = true,
-    onRequestInstalledAppsPermission: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
-    val labels = rememberIconPreferencesStrings()
-    val wallpaperColorStrings = rememberWallpaperColorSourceStrings()
-    val wallpaperColorMode by ConfigManager.wallpaperColorMode.collectAsState()
     val repositoryWallpaper by WallpaperSourceRepository.state.collectAsState()
-    var scheme by remember { mutableStateOf(ConfigManager.iconSchemeFromUi()) }
     var glassAppearance by remember { mutableStateOf(ConfigManager.glassAppearance()) }
-    val glassSelected = scheme == IconScheme.LIQUID_GLASS
-    val colorEngineEnabled = (wallpaperSnapshot ?: repositoryWallpaper).usesRootColors(wallpaperColorMode)
-    var sourceChain by remember { mutableStateOf(ConfigManager.getDefaultIconSourceChainFromUi()) }
-    var roundness by remember { mutableIntStateOf(ConfigManager.getIconRoundnessPercentFromUi()) }
-    var iconSize by remember { mutableIntStateOf(ConfigManager.getIconSizePercentFromUi()) }
-    var borderSize by remember { mutableIntStateOf((ConfigManager.getGeneratedIconBorderRatioFromUi() * 100f).roundToInt()) }
-    var artworkRoundness by remember { mutableIntStateOf(ConfigManager.getGeneratedArtworkRoundnessPercentFromUi()) }
-    var artworkFollowRoundness by remember { mutableStateOf(ConfigManager.getGeneratedArtworkFollowIconRoundnessFromUi()) }
-    var colorEngine by remember { mutableStateOf(ConfigManager.getColorEngineIdFromUi()) }
+    var notifBlur by remember { mutableIntStateOf(ConfigManager.shadeBlur()) }
+    var notifTint by remember { mutableIntStateOf(ConfigManager.notificationTint()) }
+    var lockscreenBackdrop by remember { mutableStateOf(ConfigManager.notificationLockscreenBackdrop()) }
+    var ctrlBlur by remember { mutableIntStateOf(ConfigManager.controlCenterBlur()) }
+    var ctrlTint by remember { mutableIntStateOf(ConfigManager.controlCenterTint()) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         val listener: (String?) -> Unit = {
             scope.launch {
-                scheme = ConfigManager.iconSchemeFromUi()
                 glassAppearance = ConfigManager.glassAppearance()
-                sourceChain = ConfigManager.getDefaultIconSourceChainFromUi()
-                roundness = ConfigManager.getIconRoundnessPercentFromUi()
-                iconSize = ConfigManager.getIconSizePercentFromUi()
-                borderSize = (ConfigManager.getGeneratedIconBorderRatioFromUi() * 100f).roundToInt()
-                artworkRoundness = ConfigManager.getGeneratedArtworkRoundnessPercentFromUi()
-                artworkFollowRoundness = ConfigManager.getGeneratedArtworkFollowIconRoundnessFromUi()
-                colorEngine = ConfigManager.getColorEngineIdFromUi()
+                notifBlur = ConfigManager.shadeBlur()
+                notifTint = ConfigManager.notificationTint()
+                lockscreenBackdrop = ConfigManager.notificationLockscreenBackdrop()
+                ctrlBlur = ConfigManager.controlCenterBlur()
+                ctrlTint = ConfigManager.controlCenterTint()
             }
         }
         ConfigManager.addOnConfigChangedListener(listener)
@@ -145,33 +110,104 @@ fun IconStyleScreen(
                 UiLanguage.JAPANESE -> ja
                 UiLanguage.ENGLISH -> en
             }
-            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
-                    OverlayDropdownPreference(
-                        title = label("图标方案", "アイコン方式", "Icon scheme"),
-                        items = listOf("Material 3 Expressive", "Liquid Glass"),
-                        selectedIndex = scheme.ordinal,
-                        startAction = { IconStylePreferenceIcon(Icons.Rounded.Style) },
-                        modifier = Modifier.testTag("icon-scheme"),
-                        onSelectedIndexChange = { index ->
-                            scheme = IconScheme.entries[index]
-                            ConfigManager.setIconScheme(scheme)
-                        },
-                    )
-                    if (glassSelected) {
-                        val labels = listOf("Original", "Dark", "Clear Light", "Clear Dark", "Auto Wallpaper", "Auto Time")
-                        OverlayDropdownPreference(
-                            title = label("玻璃外观", "ガラスの外観", "Glass appearance"),
-                            items = labels,
-                            selectedIndex = glassAppearance.ordinal,
-                            modifier = Modifier.testTag("glass-mode"),
-                            onSelectedIndexChange = { index ->
-                                glassAppearance = GlassAppearance.entries[index]
-                                ConfigManager.setGlassAppearance(glassAppearance)
-                            },
-                        )
-                    }
-            }
             val context = LocalContext.current.applicationContext
+
+            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
+                val labels = listOf("Original", "Dark", "Clear Light", "Clear Dark", "Auto Wallpaper", "Auto Time")
+                OverlayDropdownPreference(
+                    title = label("玻璃外观", "ガラスの外観", "Glass appearance"),
+                    items = labels,
+                    selectedIndex = glassAppearance.ordinal,
+                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Style) },
+                    modifier = Modifier.testTag("glass-mode"),
+                    onSelectedIndexChange = { index ->
+                        glassAppearance = GlassAppearance.entries[index]
+                        ConfigManager.setGlassAppearance(glassAppearance)
+                    },
+                )
+            }
+
+            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
+                NotificationTintPreview(
+                    notifTint,
+                    notifBlur,
+                    label("通知中心", "通知センター", "Notifications"),
+                    (wallpaperSnapshot ?: repositoryWallpaper).bitmap,
+                )
+                SwitchPreference(
+                    title = label("通知下拉背景对齐锁屏", "通知背景をロック画面に同期", "Match lockscreen backdrop"),
+                    summary = label(
+                        "复刻 iOS 27 下拉帘，下拉通知时展示锁屏壁纸并平滑衔接控制中心。",
+                        "iOS 27 風に通知シェード背面へロック画面の壁紙を表示し、切り替えを滑らかにします。",
+                        "Show the lockscreen wallpaper behind the notification pull-down like iOS 27.",
+                    ),
+                    checked = lockscreenBackdrop,
+                    onCheckedChange = { checked ->
+                        lockscreenBackdrop = checked
+                        ConfigManager.setNotificationLockscreenBackdrop(checked)
+                    },
+                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Wallpaper) },
+                    modifier = Modifier.testTag("notification-lockscreen-backdrop"),
+                )
+                IconStyleSlider(
+                    title = label("通知中心玻璃", "通知センターのガラス", "Notification glass"),
+                    summary = label("向左更清晰，向右更磨砂着色。", "左でクリア、右で磨りガラス着色。", "Slide left for clear glass or right for frosted tint."),
+                    icon = Icons.Rounded.Style,
+                    value = notifTint,
+                    minimum = -100,
+                    centerLabel = label("系统默认", "標準", "Default"),
+                    startLabel = label("清晰", "クリア", "Clear"),
+                    endLabel = label("着色", "色付き", "Tinted"),
+                    tag = "notification-glass-tint",
+                    onValueChange = { notifTint = it },
+                    onValueChangeFinished = { ConfigManager.setNotificationTint(notifTint) },
+                )
+                IconStyleSlider(
+                    title = label("通知背景模糊", "通知の背景ぼかし", "Notification background blur"),
+                    summary = label("单独调整通知下拉后方的整屏背景模糊（默认 100%）。", "通知背面のぼかし量を調整します（標準 100%）。", "Adjust the backdrop blur behind notifications (default 100%)."),
+                    icon = Icons.Rounded.Style,
+                    value = notifBlur,
+                    startLabel = label("清晰", "クリア", "Clear"),
+                    endLabel = label("100%", "100%", "100%"),
+                    tag = "shade-background-blur",
+                    onValueChange = { notifBlur = it },
+                    onValueChangeFinished = { ConfigManager.setShadeBlur(notifBlur) },
+                )
+            }
+
+            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
+                NotificationTintPreview(
+                    ctrlTint,
+                    ctrlBlur,
+                    label("控制中心", "コントロールセンター", "Control Center"),
+                    (wallpaperSnapshot ?: repositoryWallpaper).bitmap,
+                )
+                IconStyleSlider(
+                    title = label("控制中心与音量玻璃", "コントロールセンター・音量ガラス", "Control Center & volume glass"),
+                    summary = label("联动控制中心磁贴与音量滑块；向左清晰，向右着色。", "コントロールセンターと音量スライダーに連動します。", "Applies to Control Center tiles and volume slider."),
+                    icon = Icons.Rounded.Style,
+                    value = ctrlTint,
+                    minimum = -100,
+                    centerLabel = label("系统默认", "標準", "Default"),
+                    startLabel = label("清晰", "クリア", "Clear"),
+                    endLabel = label("着色", "色付き", "Tinted"),
+                    tag = "control-center-glass-tint",
+                    onValueChange = { ctrlTint = it },
+                    onValueChangeFinished = { ConfigManager.setControlCenterTint(ctrlTint) },
+                )
+                IconStyleSlider(
+                    title = label("控制中心背景模糊", "コントロールセンターの背景ぼかし", "Control Center background blur"),
+                    summary = label("单独调整控制中心后方的整屏背景模糊（默认 100%）。", "コントロールセンター背面のぼかし量を調整します（標準 100%）。", "Adjust the backdrop blur behind Control Center (default 100%)."),
+                    icon = Icons.Rounded.Style,
+                    value = ctrlBlur,
+                    startLabel = label("清晰", "クリア", "Clear"),
+                    endLabel = label("100%", "100%", "100%"),
+                    tag = "control-center-background-blur",
+                    onValueChange = { ctrlBlur = it },
+                    onValueChangeFinished = { ConfigManager.setControlCenterBlur(ctrlBlur) },
+                )
+            }
+
             val currentAccent by ConfigManager.systemAccent.collectAsState()
             var applyingAccent by remember { mutableStateOf(false) }
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
@@ -223,179 +259,24 @@ fun IconStyleScreen(
                     },
                 )
             }
-            if (glassSelected) return@Column
-
-            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
-                BasicComponent(
-                    title = labels.sourcePriority,
-                    summary = labels.sourcePrioritySummary(sourceChain.enabled.isNotEmpty()),
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Style) },
-                    modifier = Modifier.testTag("default-icon-source-priority"),
-                )
-                IconSourcePriority(
-                    chain = sourceChain,
-                    tag = "default-icon-source",
-                    onChange = { chain ->
-                        sourceChain = chain
-                        ConfigManager.setDefaultIconSourceChain(chain)
-                    },
-                )
-            }
-
-            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
-                ArrowPreference(
-                    title = strings.iconRoundness,
-                    summary = "$roundness%",
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.RoundedCorner) },
-                    modifier = Modifier.testTag("open-icon-roundness"),
-                    onClick = { onOpenParameter(IconStyleParameter.ROUNDNESS) },
-                )
-                ArrowPreference(
-                    title = labels.artworkRoundness,
-                    summary = if (artworkFollowRoundness) labels.artworkFollowingIcon else "$artworkRoundness%\n${labels.generatedBorderOnly}",
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.RoundedCorner) },
-                    modifier = Modifier.testTag("open-artwork-roundness"),
-                    onClick = { onOpenParameter(IconStyleParameter.ARTWORK_ROUNDNESS) },
-                )
-                ArrowPreference(
-                    title = strings.iconSize,
-                    summary = "$iconSize%",
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.AspectRatio) },
-                    modifier = Modifier.testTag("open-icon-size"),
-                    onClick = { onOpenParameter(IconStyleParameter.SIZE) },
-                )
-                ArrowPreference(
-                    title = strings.iconBorderSize,
-                    summary = "$borderSize%\n${labels.generatedBorderOnly}",
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.BorderOuter) },
-                    modifier = Modifier.testTag("open-icon-border-size"),
-                    onClick = { onOpenParameter(IconStyleParameter.BORDER) },
-                )
-                ArrowPreference(
-                    title = labels.perAppTitle,
-                    summary = if (canCustomizeAppIcons) labels.perAppSummary else labels.perAppPermissionRequired,
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Apps) },
-                    modifier = Modifier.testTag("open-app-icon-settings"),
-                    enabled = canCustomizeAppIcons,
-                    onClick = onOpenLawniconsApps,
-                )
-                if (!canCustomizeAppIcons && onRequestInstalledAppsPermission != null) {
-                    ArrowPreference(
-                        title = labels.perAppGrantPermission,
-                        modifier = Modifier.testTag("grant-installed-apps-permission"),
-                        onClick = onRequestInstalledAppsPermission,
-                    )
-                }
-            }
-
-            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
-                ArrowPreference(
-                    title = wallpaperColorStrings.title,
-                    summary = wallpaperColorStrings.modeName(wallpaperColorMode),
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Wallpaper) },
-                    modifier = Modifier.testTag("open-wallpaper-color-source"),
-                    onClick = onOpenWallpaperColorSource,
-                )
-                val engines = IconColorEngineId.entries
-                val selectedEngine = IconColorEngineId.fromId(colorEngine)
-                val engineSummary = when (selectedEngine) {
-                    IconColorEngineId.MATERIAL_2025 -> strings.colorEngine2025Summary
-                    IconColorEngineId.MATERIAL_3 -> strings.colorEngineMaterial3Summary
-                    IconColorEngineId.ANDROID_WALLPAPER -> strings.colorEngineAndroidWallpaperSummary
-                }
-                // Close an open dropdown if the wallpaper source changes to the system.
-                key(colorEngineEnabled) {
-                    OverlayDropdownPreference(
-                        title = strings.colorEngine,
-                        summary = if (colorEngineEnabled) engineSummary else strings.colorEngineRootRequired,
-                        items = engines.map {
-                            when (it) {
-                                IconColorEngineId.MATERIAL_2025 -> strings.colorEngine2025
-                                IconColorEngineId.MATERIAL_3 -> strings.colorEngineMaterial3
-                                IconColorEngineId.ANDROID_WALLPAPER -> strings.colorEngineAndroidWallpaper
-                            }
-                        },
-                        selectedIndex = engines.indexOf(selectedEngine),
-                        enabled = colorEngineEnabled,
-                        startAction = { IconStylePreferenceIcon(Icons.Rounded.DesignServices) },
-                        modifier = Modifier.testTag("icon-color-engine"),
-                        onSelectedIndexChange = { index ->
-                            val id = engines[index].id
-                            colorEngine = id
-                            ConfigManager.setColorEngineId(id)
-                            logi(TAG, "colorEngine=$id")
-                        },
-                    )
-                }
-                val variants = Material2025ColorEngine.VariantId.entries
-                OverlayDropdownPreference(
-                    title = strings.colorVariant,
-                    summary = strings.colorVariantSummary,
-                    items = strings.colorVariants,
-                    selectedIndex = variants.indexOf(Material2025ColorEngine.VariantId.fromId(variant)),
-                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Style) },
-                    modifier = Modifier.testTag("icon-color-style"),
-                    onSelectedIndexChange = { index ->
-                        val id = variants[index].id
-                        onVariantChange(id)
-                        ConfigManager.setVariantId(id)
-                        logi(TAG, "variant=$id")
-                    },
-                )
-            }
-
         }
     }
 }
 
-/** The style tab uses the same pinned preview host as its parameter subpages. */
 @Composable
-internal fun GlobalIconStylePreview(variant: String) {
-    var scheme by remember { mutableStateOf(ConfigManager.iconSchemeFromUi()) }
+internal fun GlobalIconStylePreview() {
     var glassAppearance by remember { mutableStateOf(ConfigManager.glassAppearance()) }
-    val schemeScope = rememberCoroutineScope()
-    DisposableEffect(Unit) {
-        val listener: (String?) -> Unit = { key ->
-            if (key == null || key == ConfigManager.KEY_ICON_SCHEME || key == ConfigManager.KEY_GLASS) {
-                schemeScope.launch {
-                    scheme = ConfigManager.iconSchemeFromUi()
-                    glassAppearance = ConfigManager.glassAppearance()
-                }
-            }
-        }
-        ConfigManager.addOnConfigChangedListener(listener)
-        onDispose { ConfigManager.removeOnConfigChangedListener(listener) }
-    }
-    if (scheme == IconScheme.LIQUID_GLASS) {
-        GlassIconStylePreview(glassAppearance)
-        return
-    }
-    var defaults by remember { mutableStateOf(ConfigManager.getEffectiveIconStyleFromUi(null)) }
-    var colorEngine by remember { mutableStateOf(ConfigManager.getColorEngineIdFromUi()) }
-    var revision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         val listener: (String?) -> Unit = { key ->
-            scope.launch {
-                defaults = ConfigManager.getEffectiveIconStyleFromUi(null)
-                colorEngine = ConfigManager.getColorEngineIdFromUi()
-                if (key == null || key == ConfigManager.KEY_GLASS) revision++
+            if (key == null || key == ConfigManager.KEY_GLASS) {
+                scope.launch { glassAppearance = ConfigManager.glassAppearance() }
             }
         }
         ConfigManager.addOnConfigChangedListener(listener)
         onDispose { ConfigManager.removeOnConfigChangedListener(listener) }
     }
-    IconStylePreview(
-        roundnessPercent = defaults.roundnessPercent,
-        sizePercent = defaults.sizePercent,
-        colorEngineId = colorEngine,
-        variantId = variant,
-        sourceChain = defaults.sourceChain,
-        configRevision = revision,
-        generatedIconBorderRatio = defaults.generatedBorderRatio,
-        generatedArtworkRadiusFraction = defaults.generatedArtworkRadiusFraction,
-        modifier = Modifier.padding(horizontal = PageSpacing.gutter).padding(top = 12.dp, bottom = 12.dp),
-    )
+    GlassIconStylePreview(glassAppearance)
 }
 
 @Composable
@@ -413,19 +294,10 @@ private fun GlassIconStylePreview(appearance: GlassAppearance) {
         }
     }
     val resolved = remember(context, appearance, hour, systemNight, wallpaper) { appearance.resolve(context, hour) }
-    val rawSources = remember { IconSourceChain(enabled = emptySet()) }
     IconStylePreview(
-        roundnessPercent = 0,
-        sizePercent = 0,
-        colorEngineId = IconColorEngineId.DEFAULT.id,
-        variantId = "tonal_spot",
-        sourceChain = rawSources,
-        configRevision = 0,
-        modifier = Modifier.padding(horizontal = PageSpacing.gutter).padding(top = 12.dp, bottom = 12.dp),
         previewKey = "glass:${resolved?.name ?: "original"}",
-        loadExamples = { context, _ -> IconStylePreviewRepository.loadGlassExamples(context, resolved) },
-        renderExamples = { examples, _, _, _, _ -> examples.map { it.bitmap } },
-        showMaterialDetails = false,
+        loadExamples = { ctx -> IconStylePreviewRepository.loadGlassExamples(ctx, resolved) },
+        modifier = Modifier.padding(horizontal = PageSpacing.gutter).padding(top = 12.dp, bottom = 12.dp),
     )
 }
 
@@ -442,6 +314,8 @@ internal fun IconStyleSlider(
     onValueChange: (Int) -> Unit,
     onValueChangeFinished: () -> Unit,
     enabled: Boolean = true,
+    minimum: Int = 0,
+    centerLabel: String? = null,
 ) {
     BasicComponent(
         title = title,
@@ -454,19 +328,17 @@ internal fun IconStyleSlider(
             Column {
                 Slider(
                     value = value.toFloat(),
-                    onValueChange = { onValueChange(it.roundToInt().coerceIn(0, 100)) },
+                    onValueChange = { onValueChange(it.roundToInt().coerceIn(minimum, 100)) },
                     onValueChangeFinished = onValueChangeFinished,
-                    valueRange = 0f..100f,
+                    valueRange = minimum.toFloat()..100f,
                     steps = 0,
                     enabled = enabled,
                     modifier = Modifier.testTag(tag).semantics {
                         contentDescription = title
                         if (!enabled) disabled()
-                        // Miuix's accessibility action only calls onValueChange.
-                        // An accessibility adjustment is a complete edit, not a drag.
                         setProgress { target ->
                             if (!enabled) return@setProgress false
-                            onValueChange(target.roundToInt().coerceIn(0, 100))
+                            onValueChange(target.roundToInt().coerceIn(minimum, 100))
                             onValueChangeFinished()
                             true
                         }
@@ -474,6 +346,8 @@ internal fun IconStyleSlider(
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(startLabel, style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    if (centerLabel != null) Text(centerLabel, style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Text(endLabel, style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)

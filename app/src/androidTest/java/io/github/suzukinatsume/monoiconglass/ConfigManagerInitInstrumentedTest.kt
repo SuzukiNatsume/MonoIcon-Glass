@@ -40,6 +40,6 @@ class ConfigManagerInitInstrumentedTest {
 
         // The fallback preferences must still be usable for the UI readers.
         assertEquals("initialization preserves the user's enabled setting", enabledBefore, ConfigManager.isEnabledFromUi())
-        assertFalse(ConfigManager.getVariantIdFromUi().isBlank())
+        assertFalse(ConfigManager.glassAppearance().preferenceId.isBlank())
     }
 }
