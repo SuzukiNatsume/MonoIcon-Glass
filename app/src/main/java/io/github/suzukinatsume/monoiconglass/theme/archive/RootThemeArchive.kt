@@ -58,8 +58,25 @@ object RootThemeArchive {
             } finally {
                 if (user.isAlive) user.destroyForcibly()
             }
+            if (verb == "package-list") {
+                // Same user as the theme archive. Return names only, never APK paths.
+                val process = ProcessBuilder("/system/bin/cmd", "package", "list", "packages", "--user", "0").start()
+                try {
+                    val names = process.inputStream.bufferedReader().useLines { lines ->
+                        lines.filter { it.startsWith("package:") }.map { it.removePrefix("package:") }
+                            .filter { it.length in 1..255 }.take(32768).toList()
+                    }
+                    check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0)
+                    check(names.size in 1 until 32768)
+                    names.forEach { println(ASSET + it) }
+                    return names.size.toString()
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+            }
             require(verb in setOf("full", "force-full", "update", "restore", "status", "accept", "recoverable", "recover",
-                "reconcile-icon-mode", "refresh-icons", "large-list", "large-apply", "large-restore")) { "Unknown root theme operation" }
+                "reconcile-icon-mode", "refresh-icons", "large-list", "large-apply", "large-restore",
+                "accent-apply", "accent-reconcile", "accent-restore")) { "Unknown root theme operation" }
             val themeDir = File("/data/system/theme")
             require(themeDir.canonicalFile == themeDir && themeDir.isDirectory) { "HyperOS theme directory unavailable" }
             val stateDir = File("/data/system/monoicon-theme")
@@ -91,12 +108,29 @@ object RootThemeArchive {
                     store.cleanInterruptedWork()
                     when (verb) {
                         "large-list", "large-apply", "large-restore" -> largeIcons(verb, stateDir, store, input)
+                        "accent-apply" -> {
+                            val raw = input.readBytes().toString(Charsets.UTF_8).trim()
+                            val accent = io.github.suzukinatsume.monoiconglass.config.SystemAccent.fromStored(raw)
+                            RootSystemAccent.apply(stateDir, accent).toString()
+                        }
+                        "accent-reconcile" -> {
+                            val raw = input.readBytes().toString(Charsets.UTF_8).trim()
+                            val accent = io.github.suzukinatsume.monoiconglass.config.SystemAccent.fromStored(raw)
+                            RootSystemAccent.reconcile(stateDir, accent).toString()
+                        }
+                        "accent-restore" -> {
+                            RootSystemAccent.restore(stateDir)
+                            "OK"
+                        }
                         "status" -> store.status().name
                         "accept" -> {
                             store.acceptCurrentTheme()
                             "OK"
                         }
-                        "restore" -> ThemeArchiveProtocol.encode(store.restore())
+                        "restore" -> {
+                            runCatching { RootSystemAccent.restore(stateDir) }
+                            ThemeArchiveProtocol.encode(store.restore())
+                        }
                         "reconcile-icon-mode" -> ThemeArchiveProtocol.encode(store.reconcileIconMode())
                         "refresh-icons" -> ThemeArchiveProtocol.encode(store.reconcileIconMode(forceRefresh = true))
                         "recoverable" -> if (store.canRecoverMissingOriginal()) "1" else "0"

@@ -15,6 +15,8 @@ import io.github.suzukinatsume.monoiconglass.config.IconScheme
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveConflictException
+import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveFailureKind
+import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveOperationException
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveResult
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveStatus
@@ -51,6 +53,8 @@ internal object HyperOs4ThemeSync {
     private const val APPLY_PHASE = "applyPhase"
     private val gate = IconApplyGate()
     val applyState = gate.state
+    private val mutableRestartingSystemUi = MutableStateFlow(false)
+    val restartingSystemUi = mutableRestartingSystemUi.asStateFlow()
     private val applyScope = CoroutineScope(Dispatchers.IO)
 
     fun applyPrepared(ticket: ApplyState, onResult: (Boolean) -> Unit) {
@@ -62,6 +66,26 @@ internal object HyperOs4ThemeSync {
                     if (it) lastSwitchAt = android.os.SystemClock.elapsedRealtime()
                     gate.finish(ticket, it)
                 }
+            }
+            Handler(Looper.getMainLooper()).post { onResult(success) }
+        }
+    }
+
+    /** Manually restarts SystemUI at any time, independently of icon preparation or accent switches. */
+    fun restartSystemUiNow(onResult: (Boolean) -> Unit) {
+        if (!mutableRestartingSystemUi.compareAndSet(false, true)) return
+        applyScope.launch {
+            val success = try {
+                synchronized(transactionLock) {
+                    val ticket = applyState.value
+                    val claimed = ticket.phase == ApplyPhase.READY && gate.claim(ticket)
+                    restartSystemUi().also { ok ->
+                        if (ok) lastSwitchAt = android.os.SystemClock.elapsedRealtime()
+                        if (claimed) gate.finish(ticket, ok)
+                    }
+                }
+            } finally {
+                mutableRestartingSystemUi.value = false
             }
             Handler(Looper.getMainLooper()).post { onResult(success) }
         }
@@ -88,7 +112,7 @@ internal object HyperOs4ThemeSync {
         mutableRecoverable.value = prefs.getBoolean("recoverable", false)
         ConfigManager.addOnConfigChangedListener { key ->
             val moduleSwitch = key == "enabled"
-            if (key != "ui_language" && key != "notification_icons" &&
+            if (key != "ui_language" && key != "notification_icons" && key != ConfigManager.KEY_SYSTEM_ACCENT &&
                 (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
                 enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE,
                     foreground = key != null)
@@ -183,10 +207,12 @@ internal object HyperOs4ThemeSync {
     }
 
     private fun reportException(context: Context, stage: ThemeSyncStage, failure: Exception, contextDetail: String = "") {
+        val rootFailure = (failure as? ThemeArchiveOperationException)?.kind in
+            setOf(ThemeArchiveFailureKind.ROOT_UNAVAILABLE, ThemeArchiveFailureKind.ROOT_DENIED)
         val cause = generateSequence<Throwable>(failure) { it.cause }.take(4).map {
             it.message?.takeIf(String::isNotBlank) ?: it.javaClass.simpleName
         }.distinct().joinToString("\n")
-        report(context, "error", stage, listOf(contextDetail, cause).filter(String::isNotBlank).joinToString("\n"), failure)
+        report(context, "error", stage, listOf(if (rootFailure) "ROOT_REQUIRED" else "", contextDetail, cause).filter(String::isNotBlank).joinToString("\n"), failure)
     }
 
     private fun report(
@@ -315,6 +341,13 @@ internal object HyperOs4ThemeSync {
                 prefs.getString("signature", null) == HyperOs4ThemeRenderer.signature(context)) return true
             val state = at(ThemeSyncStage.CHECK_ARCHIVE) { ThemeArchiveInstaller.status(context) }
             if (!active()) return false
+            if (ConfigManager.isEnabledFromUi() && (SCAN in requests || WALLPAPER in requests)) {
+                runCatching {
+                    ThemeArchiveInstaller.reconcileSystemAccent(context, ConfigManager.systemAccentFromUi())
+                }.onFailure {
+                    logw("MonoIcon.Theme", "System accent reconcile failed", it)
+                }
+            }
             fun publishCompletion(state: String) {
                 if (!active()) return
                 report(context, state)

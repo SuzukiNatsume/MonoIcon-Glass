@@ -3,11 +3,14 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Fallback path for the in-app "Restart HyperOS Launcher" button -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
+    <!-- Theme exports include installed packages with no launcher entry. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <queries>
         <package android:name="com.miui.home" />
@@ -200,6 +203,14 @@
             android:name=".hook.HyperOs4RefreshReceiver"
             android:exported="true"
             android:permission="android.permission.STATUS_BAR_SERVICE" />
+        <receiver
+            android:name=".hook.BootAccentReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".hook.ThemeSyncService"
             android:exported="false"

@@ -152,7 +152,7 @@ object IconStylePreviewRepository {
                     )?.let { HyperOs4DefaultThemeIcons.load(it, context.resources) }
                     fun drawExample(raw: Drawable): IconStyleExample {
                         val icon = if (mode == null) raw
-                            else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode) ?: GlassDrawable.initial(label, GlassDrawable.ICON_SIZE, mode)
+                            else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode) ?: GlassDrawable.fallback(GlassDrawable.ICON_SIZE, mode)
                         return glassExample(identity, label, icon)
                     }
                     if (stock != null) drawExample(stock)

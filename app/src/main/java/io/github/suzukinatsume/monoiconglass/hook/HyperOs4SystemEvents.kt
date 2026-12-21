@@ -106,7 +106,10 @@ internal object HyperOs4SystemEvents {
             app.registerReceiver(object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
-                    intent.data?.schemeSpecificPart?.let { wake(context, HyperOs4ThemeSync.PACKAGE, it) }
+                    val pkg = intent.data?.schemeSpecificPart ?: return
+                    // Overlay commits emit PACKAGE_CHANGED for android/shell; skip waking the receiver for those.
+                    if (intent.action == Intent.ACTION_PACKAGE_CHANGED && (pkg == "android" || pkg == "com.android.shell")) return
+                    wake(context, HyperOs4ThemeSync.PACKAGE, pkg)
                 }
             }, IntentFilter().apply {
                 addAction(Intent.ACTION_PACKAGE_ADDED)

@@ -3,6 +3,8 @@
 package io.github.suzukinatsume.monoiconglass.ui.screens
 
 import android.widget.Toast
+import io.github.libxposed.service.XposedService
+import io.github.suzukinatsume.monoiconglass.hook.SettingsTargets
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -173,10 +175,63 @@ fun OverviewScreen(
             )
             if (themeArchiveAvailable) {
                 LauncherIconRefreshPreference(enabled, switching, labels)
+                SettingsScopePreference(language)
             }
         }
         SystemInfoCards(systemInfo, status.frameworkVersion, labels)
     }
+}
+
+@Composable
+private fun SettingsScopePreference(language: UiLanguage) {
+    val service by ConfigManager.serviceState.collectAsStateWithLifecycle()
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var coverage by remember { mutableStateOf("") }
+    LaunchedEffect(service, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            coverage = withContext(Dispatchers.IO) {
+                val api = service ?: return@withContext ""
+                runCatching {
+                    val granted = api.scope.toSet()
+                    val expected = SettingsTargets.recommended
+                    " (${expected.count { it in granted || it == "system" && "android" in granted }}/${expected.size})"
+                }.getOrDefault("")
+            }
+        }
+    }
+    val title = language.pick("设置及关联应用图标", "設定と関連アプリのアイコン", "Settings and linked app icons") + coverage
+    val done = language.pick("作用域已添加，请重新打开对应应用", "対象アプリを再起動してください", "Reopen the selected apps")
+    val failed = language.pick("请在 LSPosed 中检查作用域", "LSPosed のスコープを確認してください", "Check scopes in LSPosed")
+    val current = language.pick("已覆盖推荐作用域", "検出したアプリは追加済みです", "All recommended apps are in scope")
+    fun notify(message: String) {
+        scope.launch { Toast.makeText(context, message, Toast.LENGTH_LONG).show() }
+    }
+    ArrowPreference(
+        title = title,
+        summary = language.pick("在 LSPosed 中申请设置及指定页面，不含系统桌面",
+            "設定と指定ページのスコープを申請します（ホームを除く）",
+            "Request LSPosed scopes for Settings and selected pages, excluding the launcher"),
+        enabled = service != null,
+        onClick = {
+            val api = service ?: return@ArrowPreference
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val granted = api.scope.toSet()
+                    val obsolete = granted - SettingsTargets.recommended - "android"
+                    if (obsolete.isNotEmpty()) api.removeScope(obsolete.toList())
+                    val required = SettingsTargets.packages(context) + listOf("com.android.systemui", "system")
+                    val pending = required.filterNot { it in granted || it == "system" && "android" in granted }
+                    if (pending.isEmpty()) notify(current)
+                    else api.requestScope(pending, object : XposedService.OnScopeEventListener {
+                        override fun onScopeRequestApproved(approved: List<String>) = notify(done)
+                        override fun onScopeRequestFailed(reason: String) = notify(failed)
+                    })
+                } catch (_: Exception) { notify(failed) }
+            }
+        },
+    )
 }
 
 @Composable

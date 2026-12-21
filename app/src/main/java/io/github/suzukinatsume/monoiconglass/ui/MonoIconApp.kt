@@ -35,11 +35,16 @@ fun MonoIconApp(
     var variant by remember { mutableStateOf(ConfigManager.getVariantIdFromUi()) }
     val wallpaper by WallpaperSourceRepository.state.collectAsState()
     val wallpaperColorMode by ConfigManager.wallpaperColorMode.collectAsState()
-    val seedColor = wallpaper.seedColor(wallpaperColorMode)
+    val systemAccent by ConfigManager.systemAccent.collectAsState()
+    val seedColor = systemAccent.swatchArgb
 
     MonoIconTheme(
         seedColor = seedColor,
-        paletteStyle = paletteStyleForVariant(variant),
+        paletteStyle = if (systemAccent == io.github.suzukinatsume.monoiconglass.config.SystemAccent.GRAPHITE) {
+            top.yukonga.miuix.kmp.theme.ThemePaletteStyle.Monochrome
+        } else {
+            paletteStyleForVariant(variant)
+        },
         darkTheme = isSystemInDarkTheme(),
     ) {
         CompositionLocalProvider(LocalDensity provides Density(systemDensity.density * settings.pageScale, systemDensity.fontScale)) {

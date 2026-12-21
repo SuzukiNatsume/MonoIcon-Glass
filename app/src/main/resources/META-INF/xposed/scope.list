@@ -1,2 +1,9 @@
 com.android.systemui
 system
+com.android.settings
+com.android.thememanager
+com.miui.bugreport
+com.xiaomi.account
+com.miui.cloudservice
+com.miui.securitycenter
+com.xiaomi.misettings

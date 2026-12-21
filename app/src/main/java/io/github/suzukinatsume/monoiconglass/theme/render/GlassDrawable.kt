@@ -39,24 +39,8 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
         // Classification and framing thresholds were calibrated on the original 2x192 grid.
         private const val ANALYSIS_SIZE = 384
 
-        fun initial(label: String, size: Int, mode: GlassMode): GlassDrawable {
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = size * .64f
-                textAlign = Paint.Align.CENTER
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            val text = label.trim().ifEmpty { "?" }
-            val first = text.substring(0, text.offsetByCodePoints(0, 1))
-            Canvas(bitmap).drawText(if (p.hasGlyph(first)) first else "?", size / 2f,
-                (size - p.ascent() - p.descent()) / 2f, p)
-            val pixels = IntArray(size * size)
-            bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
-            bitmap.recycle()
-            val mask = GlassMask.analyze(pixels, size) ?: GlassMask.contained(IntArray(pixels.size) { -1 }, size)
-            return GlassDrawable(requireNotNull(mask), mode)
-        }
+        fun fallback(size: Int, mode: GlassMode): GlassDrawable =
+            requireNotNull(from(AndroidFallback.drawable(), size, mode))
 
         fun from(raw: Drawable, outputSize: Int, mode: GlassMode): GlassDrawable? {
             val size = ANALYSIS_SIZE
@@ -124,12 +108,18 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                         // Always read foreground and background in the canonical 72dp launcher viewport
                         // so both layers stay pixel-aligned and hidden 108dp bleed strips never leak in.
                         val foreground = read(it, extra)
+                        if (background != null) LegacyPlate.splitLayer(foreground, background, size)?.let { mask ->
+                            return render(it, extra, foreground, mask)
+                        }
                         GlassMask.analyze(foreground, size, background)?.let { mask ->
                             return render(it, extra, foreground, mask)
                         }
                     }
                 }
                 val pixels = read(raw, 0)
+                if (raw is BitmapDrawable && maxOf(raw.bitmap.width, raw.bitmap.height) <= 192) {
+                    LegacyPlate.inset(pixels, size)?.let { return render(raw, 0, pixels, it) }
+                }
                 GlassMask.analyze(pixels, size)?.let { return render(raw, 0, pixels, it) }
                 if (raw is AdaptiveIconDrawable) raw.monochrome?.let { mono ->
                     val extra = (viewport * AdaptiveIconDrawable.getExtraInsetFraction()).toInt()

@@ -1,22 +1,12 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- A restrained graphite glow gives the ivory mark depth without decoration. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+    xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0H108V108H0Z">
         <aapt:attr name="android:fillColor">
-            <gradient
-                android:type="radial"
-                android:centerX="32"
-                android:centerY="22"
-                android:gradientRadius="100">
-                <item android:offset="0" android:color="#374156" />
-                <item android:offset="0.52" android:color="#252A37" />
-                <item android:offset="1" android:color="#171A24" />
-            </gradient>
+            <gradient android:startX="21" android:startY="12" android:endX="89" android:endY="96"
+                android:startColor="#67EDFF" android:centerColor="#3258CA" android:endColor="#181439"/>
         </aapt:attr>
     </path>
+    <path android:fillColor="#5938E7FF" android:pathData="M0,84Q45,33 108,49V108H0Z"/>
+    <path android:fillColor="#62824AFF" android:pathData="M0,49Q68,41 108,97V108H0Z"/>
 </vector>

@@ -17,6 +17,8 @@ import android.os.ParcelFileDescriptor
 import android.util.TypedValue
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.config.IconScheme
+import io.github.suzukinatsume.monoiconglass.theme.render.AndroidFallback
+import io.github.suzukinatsume.monoiconglass.theme.mask.MaskStrategy
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import io.github.suzukinatsume.monoiconglass.config.AppIconOverrides
@@ -62,7 +64,8 @@ internal class HyperOs4ApkIcons(context: Context, private val app: ApplicationIn
     private fun drawable(icon: Int, themeResource: Int): Drawable {
         val theme = resources.newTheme()
         if (themeResource != 0) theme.applyStyle(themeResource, true)
-        val id = icon.takeIf { it != 0 } ?: android.R.drawable.sym_def_app_icon
+        if (icon == 0) return AndroidFallback.drawable()
+        val id = icon
         val value = TypedValue()
         resources.getValue(id, value, true)
         if (value.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT) {
@@ -136,7 +139,13 @@ internal data class HyperOs4RenderSettings(
         return ThemedIconBuilder.drawable(recipe, appearance, dynamicColors = false)
     }
 
-    fun buildGlass(raw: Drawable?, size: Int, label: () -> String): GlassDrawable {
+    fun fallback(size: Int): Drawable {
+        if (glassMode != null) return GlassDrawable.fallback(size, glassMode)
+        val recipe = ThemedIconBuilder.Recipe(AndroidFallback.mask, foreground, background, MaskStrategy.SOURCE_NATIVE)
+        return ThemedIconBuilder.drawable(recipe, defaults, dynamicColors = false).drawable
+    }
+
+    fun buildGlass(raw: Drawable?, size: Int): GlassDrawable {
         val mode = checkNotNull(glassMode)
         val icon = try {
             raw?.let { GlassDrawable.from(it, size, mode) }
@@ -144,7 +153,7 @@ internal data class HyperOs4RenderSettings(
             android.util.Log.w("GlassIcon", "Cannot rasterize icon", failure)
             null
         }
-        return icon ?: GlassDrawable.initial(label(), size, mode)
+        return icon ?: GlassDrawable.fallback(size, mode)
     }
 
     companion object {

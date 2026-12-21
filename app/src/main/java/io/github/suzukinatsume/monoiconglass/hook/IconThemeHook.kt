@@ -32,10 +32,20 @@ class IconThemeHook : XposedModule() {
     }
 
     override fun onPackageLoaded(param: XposedModuleInterface.PackageLoadedParam) {
-        if (param.packageName != "com.android.systemui" || !param.isFirstPackage ||
-            !HyperOs4Environment.isVersion4()
-        ) return
+        if (!HyperOs4Environment.isVersion4()) return
+        if (param.packageName != "com.android.systemui") {
+            // LSPosed controls injection. Do not attach even if a stale launcher scope survives.
+            if (!param.isFirstPackage || !SettingsTargets.eligible(param.packageName)) return
+            ConfigManager.initForHooks(this)
+            if (!ConfigManager.isEnabled()) return
+            SystemAccentHooks.install(this, isSystemUi = false)
+            if (ConfigManager.iconSchemeForHooks() !=
+                io.github.suzukinatsume.monoiconglass.config.IconScheme.LIQUID_GLASS) return
+            SettingsIconHooks.install(this, param.packageName)
+            return
+        }
 
+        if (!param.isFirstPackage) return
         HookDiagnostics.start(this, param.packageName, param.packageName)
         ConfigManager.initForHooks(this)
         ThemeManager.initForHooks(this)
@@ -49,6 +59,10 @@ class IconThemeHook : XposedModule() {
         }
 
         val classLoader = param.getDefaultClassLoader()
+        SystemAccentHooks.install(this, isSystemUi = true)
+        HookRegistry.install("SystemNotificationArtwork", required = false) {
+            SystemNotificationIcons.install(this, classLoader)
+        }
         HookRegistry.install("SystemUiNotificationIcons", required = false) {
             SystemUiIconHooks.install(this, classLoader)
         }

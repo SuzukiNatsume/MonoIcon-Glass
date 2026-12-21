@@ -52,6 +52,7 @@ object ConfigManager {
     private const val KEY_THEME_ID = "theme_id"
     internal const val KEY_GLASS = "glass_mode"
     internal const val KEY_ICON_SCHEME = "icon_scheme"
+    internal const val KEY_SYSTEM_ACCENT = "system_accent"
     private const val KEY_VARIANT_ID = "variant_id"
     private const val KEY_LAWNICONS_ENABLED = "lawnicons_enabled"
     private const val KEY_LAWNICONS_DISABLED_PACKAGES = "lawnicons_disabled_packages"
@@ -71,7 +72,7 @@ object ConfigManager {
     private const val KEY_LANGUAGE = "ui_language"
     private const val KEY_PENDING_REMOTE = "pending_remote_keys"
     private val uiKeys = setOf(
-        KEY_ENABLED, KEY_THEME_ID, KEY_VARIANT_ID, KEY_GLASS, KEY_ICON_SCHEME,
+        KEY_ENABLED, KEY_THEME_ID, KEY_VARIANT_ID, KEY_GLASS, KEY_ICON_SCHEME, KEY_SYSTEM_ACCENT,
         KEY_CIRCLE_ICONS, KEY_NOTIFICATION_ICONS, KEY_LANGUAGE,
         KEY_COLOR_ENGINE_ID, KEY_WALLPAPER_COLOR_MODE,
         KEY_ICON_ROUNDNESS, KEY_ICON_SIZE, KEY_GENERATED_ICON_BORDER,
@@ -90,6 +91,8 @@ object ConfigManager {
     @Volatile private var uiWallpaperColorSettings = WallpaperColorSettings()
     private val mutableWallpaperColorMode = MutableStateFlow(WallpaperColorMode.DEFAULT)
     val wallpaperColorMode: StateFlow<WallpaperColorMode> = mutableWallpaperColorMode.asStateFlow()
+    private val mutableSystemAccent = MutableStateFlow(SystemAccent.BLUE)
+    val systemAccent: StateFlow<SystemAccent> = mutableSystemAccent.asStateFlow()
 
     internal data class WallpaperColorSettings(
         val mode: WallpaperColorMode = WallpaperColorMode.DEFAULT,
@@ -120,7 +123,10 @@ object ConfigManager {
         if (key == null || key == KEY_WALLPAPER_COLOR_MODE || key == KEY_COLOR_ENGINE_ID) {
             updateUiWallpaperColorSettings()
         }
-        if (key != KEY_LANGUAGE) {
+        if (key == null || key == KEY_SYSTEM_ACCENT) {
+            mutableSystemAccent.value = systemAccentFromUi()
+        }
+        if (key != KEY_LANGUAGE && key != KEY_SYSTEM_ACCENT) {
             runCatching { CacheManager.clearAll() }
         }
         configListeners.forEach { listener ->
@@ -153,6 +159,7 @@ object ConfigManager {
                     prefs.edit().putBoolean(KEY_NOTIFICATION_ICONS, true).apply()
                 }
             updateUiWallpaperColorSettings()
+            mutableSystemAccent.value = systemAccentFromUi()
             XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
                 override fun onServiceBind(service: XposedService) {
                     synchronized(uiPrefsLock) {
@@ -164,6 +171,11 @@ object ConfigManager {
                         }
                         mutableServiceState.value = service
                     }
+                    runCatching {
+                        val obsolete = service.scope.toSet() -
+                            io.github.suzukinatsume.monoiconglass.hook.SettingsTargets.recommended - "android"
+                        if (obsolete.isNotEmpty()) service.removeScope(obsolete.toList())
+                    }.onFailure { android.util.Log.w(TAG, "Unable to prune outdated scopes", it) }
                     notifyConfigChanged(null)
                     android.util.Log.i(TAG, "XposedService bound")
                 }
@@ -432,6 +444,9 @@ object ConfigManager {
     private val cachedCircleIconsEnabled = AtomicBoolean(false)
     private val lastCircleRefreshMs = AtomicLong(0L)
     @Volatile
+    private var cachedSystemAccent = SystemAccent.BLUE
+    private val lastSystemAccentRefreshMs = AtomicLong(0L)
+    @Volatile
     private var lastCircleValue = false
     private val cachedIconRoundness = AtomicInteger(0)
     private val cachedIconSize = AtomicInteger(0)
@@ -469,6 +484,8 @@ object ConfigManager {
             cachedCircleIconsEnabled.set(appearance.first == 100)
             lastCircleValue = cachedCircleIconsEnabled.get()
             lastCircleRefreshMs.set(now)
+            cachedSystemAccent = readRemoteSystemAccent()
+            lastSystemAccentRefreshMs.set(now)
             android.util.Log.i(
                 TAG,
                 "hook-side init, enabled=${cachedEnabled.get()} sources=${cachedIconSourceSettings.defaultChain} " +
@@ -526,6 +543,30 @@ object ConfigManager {
 
     /** Writes the theme ID via the framework remote preferences. */
     fun setThemeId(themeId: String) = writeUiPreference(KEY_THEME_ID, themeId)
+
+    // ── System Accent Color (8 macOS-aligned presets) ─────────────────
+
+    fun systemAccentFromUi(): SystemAccent =
+        SystemAccent.fromStored(readUiString(KEY_SYSTEM_ACCENT, SystemAccent.BLUE.name))
+
+    fun systemAccentForHooks(): SystemAccent {
+        if (remotePrefsProvider == null) return systemAccentFromUi()
+        if (claimRefresh(lastSystemAccentRefreshMs)) {
+            cachedSystemAccent = readRemoteSystemAccent()
+        }
+        return cachedSystemAccent
+    }
+
+    private fun readRemoteSystemAccent(): SystemAccent = try {
+        SystemAccent.fromStored(remotePrefsProvider?.invoke()?.getString(KEY_SYSTEM_ACCENT, SystemAccent.BLUE.name))
+    } catch (_: Throwable) {
+        cachedSystemAccent
+    }
+
+    fun setSystemAccent(accent: SystemAccent) {
+        mutableSystemAccent.value = accent
+        writeUiPreference(KEY_SYSTEM_ACCENT, accent.name)
+    }
 
     // ── Material Dynamic Color Variant ────────────────────────────────
 
@@ -641,6 +682,7 @@ object ConfigManager {
         lastGeneratedIconBorderRefreshMs.set(expired)
         lastGeneratedArtworkAppearanceRefreshMs.set(expired)
         lastIconOverridesRefreshMs.set(expired)
+        lastSystemAccentRefreshMs.set(expired)
         refreshIconPreferences()
     }
 

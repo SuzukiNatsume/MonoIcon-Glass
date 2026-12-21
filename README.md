@@ -7,7 +7,9 @@ SukaIcon 在 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 原版功能�
 - **Material 3 Expressive** 使用原版 Material 2025 管线和原有的动态配色、图标来源优先级、逐应用覆盖、圆角和尺寸设置。原版的其他配色引擎也可在这里选择。
 - **Liquid Glass** 提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time。Original 恢复系统主题图标。Auto Wallpaper 根据壁纸主色明暗选择透明外观，Auto Time 在本地时间 06:00 至 18:00 使用 Clear Light，其余时间使用 Clear Dark。HyperOS 4 上读取本机图标并生成玻璃主题资源，兼容的动态日历、时钟和天气沿用 ROM 的数据绑定与动画定义。
 
-在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。两套方案都会在修改设置后准备图标。右上角显示「图标已就绪」后，点击「应用」才会重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。Material 通知图标随 Material 方案启用。
+在 HyperOS 4 的「图标样式 → 图标方案」切换。两个方案分别保存各自的设置。两套方案都会在修改设置后准备图标，也可随时点击右上角「重启 SystemUI」手动重启系统界面。升级原 GlassIcon 时保留当前玻璃外观。通知栏系统图标（如 USB 连接）随 Liquid Glass 外观实时切换；Material 通知图标随 Material 方案启用。
+
+**系统强调色**：在「图标样式 → 系统强调色」中独立提供 8 种强调色（蓝色为系统默认，另含紫、粉、红、橙、黄、绿、石墨色），通过原生 FabricatedOverlay 与进程内实时着色同步全部 HyperOS 系统应用、控制中心快捷开关、MIUIX 液态玻璃高亮标签及类原生 / Google 系应用（Material You），无需重启 SystemUI，且与图标方案完全解耦、支持重启持久保留。
 
 HyperOS 4 首页的「强制同步图标」默认开启。系统主题更换图标后会自动重新应用当前方案，关闭开关可在冲突时暂停同步。
 
@@ -43,6 +45,10 @@ SukaIcon 在 Android 主用户下同步系统主题图标。若当前主题提�
 2. 在 LSPosed 中启用 SukaIcon，勾选「系统界面」和「系统框架」，首次启用「系统框架」后重启手机。
 3. 打开 SukaIcon，按 Root 管理器提示授权。「启用模块」默认开启。无需勾选系统桌面。
 4. 在「图标样式」选择配色和形状。系统会在图标样式变更或切换深浅色模式时刷新桌面图标。也可在主页点「刷新桌面图标」，在「运行诊断」查看同步状态。
+
+**全量图标和设置页**  授予应用列表权限后，主题同步会通过已有的 Root 会话读取主用户安装的包名，包括没有桌面入口的应用和系统桌面本身。缺少图标时，所有包共用当前风格的安卓机器人。系统桌面无需加入 LSPosed 作用域。
+
+在主页点「设置及关联应用图标」，确认 LSPosed 推荐作用域。Liquid Glass 为设置首页、小米账号、云服务、个性化、声音与触感、指纹与锁屏、隐私与安全、健康使用设备、反馈提供内置菜单图标。未知条目和其他页面保留系统图标。切回 Material 3 Expressive 或 Original 后，设置使用系统图标。点击右上角「重启 SystemUI」会刷新这组设置宿主应用并重启 SystemUI，请先保存未完成的操作。
 
 需要使用 Perfect Icons 时，MonoIcon 会按包名在后台下载并缓存图标。图案取自 Perfect Icons 的前景，背景色始终由 MonoIcon 根据当前配色生成。下载期间或前景不可用时会继续尝试下一来源。所有来源都不可用时保留应用图标。[Perfect Icons 项目](https://github.com/pzcn/Perfect-Icons-Completion-Project)
 
@@ -97,8 +103,12 @@ SukaIcon syncs system theme icons for the primary Android user. If the current t
 
 1. Download and install the APK from the release page.
 2. Enable SukaIcon in LSPosed. Select **System UI** and **System Framework**, then reboot if you enabled **System Framework** for the first time.
-3. Open SukaIcon and grant root access when prompted. **Enable module** is on by default. Both Liquid Glass and Material 3 Expressive prepare icons automatically. When **Icons ready** appears, tap **Apply** at the top right to restart System UI. The launcher does not need to be in scope.
+3. Open SukaIcon and grant root access when prompted. **Enable module** is on by default. Both Liquid Glass and Material 3 Expressive prepare icons automatically, and you can tap **Restart SystemUI** at the top right whenever you want to reload System UI. **System accent color** works independently of icon settings across 8 presets (syncing HyperOS system apps, Control Center, and Material You / Google apps live without restarting System UI). The launcher does not need to be in scope.
 4. Choose your colours and shape under **Icon style**. Launcher icons refresh when you change their style or switch between light and dark modes. To refresh them manually, select **Refresh launcher icons** on **Home**. Open **Diagnostics** to check sync status.
+
+Grant installed-app access to include packages without launcher entries. The existing root session lists installed package names for user 0. Packages without artwork share one Android robot per appearance. The launcher gets a themed icon without being hooked.
+
+Tap **Settings and linked app icons** to request the recommended LSPosed scopes. Liquid Glass includes menu icons for Settings home, Xiaomi Account, Xiaomi Cloud, Personalization, Sound & touch, fingerprints and screen lock, Privacy & security, Healthy device usage and Feedback. Other pages and unknown rows keep their original artwork. Material 3 Expressive and Original restore stock menus. Save any unfinished work before tapping **Restart SystemUI**, which stops these host apps and restarts System UI.
 
 MonoIcon downloads and caches Perfect Icons artwork by package name when needed. It uses the foreground artwork and draws the background with the current MonoIcon palette. If the download is pending or the foreground is unusable, MonoIcon tries the next source. If no source works, the app keeps its original icon. [Perfect Icons project](https://github.com/pzcn/Perfect-Icons-Completion-Project)
 

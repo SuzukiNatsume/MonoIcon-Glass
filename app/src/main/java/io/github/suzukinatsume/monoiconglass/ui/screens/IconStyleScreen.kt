@@ -5,6 +5,26 @@ package io.github.suzukinatsume.monoiconglass.ui.screens
 import io.github.suzukinatsume.monoiconglass.config.IconScheme
 import io.github.suzukinatsume.monoiconglass.config.IconSourceChain
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
+import io.github.suzukinatsume.monoiconglass.config.SystemAccent
+import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
+import io.github.suzukinatsume.monoiconglass.ui.restartSettingsHosts
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
@@ -65,8 +85,9 @@ import kotlin.math.roundToInt
 private const val TAG = "MonoIcon.Settings"
 
 /**
- * Default source, appearance subpages, per-app settings and icon colours.
- * The shared Apply button becomes available after theme sync.
+ * Icon style settings and decoupled system accent color picker.
+ * Icon changes prepare the HyperOS icon archive independently; accent switches apply live
+ * without restarting SystemUI.
  */
 @Composable
 fun IconStyleScreen(
@@ -149,6 +170,58 @@ fun IconStyleScreen(
                             },
                         )
                     }
+            }
+            val context = LocalContext.current.applicationContext
+            val currentAccent by ConfigManager.systemAccent.collectAsState()
+            var applyingAccent by remember { mutableStateOf(false) }
+            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
+                SystemAccentCardContent(
+                    selected = currentAccent,
+                    applying = applyingAccent,
+                    language = language,
+                    onSelect = { accent ->
+                        if (applyingAccent) return@SystemAccentCardContent
+                        ConfigManager.setSystemAccent(accent)
+                        applyingAccent = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val count = ThemeArchiveInstaller.applySystemAccent(context, accent)
+                                    val refreshed = restartSettingsHosts()
+                                    count to refreshed
+                                }
+                            }
+                            applyingAccent = false
+                            result.onSuccess { (count, refreshed) ->
+                                val msg = when (language) {
+                                    UiLanguage.CHINESE -> if (accent == SystemAccent.BLUE) {
+                                        if (refreshed) "已恢复系统默认蓝并同步 Google 应用" else "已恢复系统默认蓝"
+                                    } else {
+                                        "已同步 ${count} 个系统应用与 Google 应用强调色"
+                                    }
+                                    UiLanguage.JAPANESE -> if (accent == SystemAccent.BLUE) {
+                                        "標準ブルーへ戻し、Google アプリと同期しました"
+                                    } else {
+                                        "${count} 個のシステムアプリと Google アプリに適用しました"
+                                    }
+                                    UiLanguage.ENGLISH -> if (accent == SystemAccent.BLUE) {
+                                        "Restored system blue and synced Google apps"
+                                    } else {
+                                        "Applied accent to $count system apps and Google apps"
+                                    }
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                val msg = when (language) {
+                                    UiLanguage.CHINESE -> "应用强调色失败：${err.message ?: "需要 Root 权限"}"
+                                    UiLanguage.JAPANESE -> "アクセントカラーの適用に失敗しました"
+                                    UiLanguage.ENGLISH -> "Failed to apply accent: ${err.message ?: "Root required"}"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                )
             }
             if (glassSelected) return@Column
 
@@ -414,4 +487,113 @@ internal fun IconStyleSlider(
 internal fun IconStylePreferenceIcon(icon: ImageVector) {
     Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 6.dp),
         tint = MiuixTheme.colorScheme.onBackground)
+}
+
+@Composable
+private fun SystemAccentCardContent(
+    selected: SystemAccent,
+    applying: Boolean,
+    language: UiLanguage,
+    onSelect: (SystemAccent) -> Unit,
+) {
+    val title = when (language) {
+        UiLanguage.CHINESE -> "系统强调色"
+        UiLanguage.JAPANESE -> "システムアクセントカラー"
+        UiLanguage.ENGLISH -> "System accent color"
+    }
+    val selectedName = when (language) {
+        UiLanguage.CHINESE -> selected.labelZh
+        UiLanguage.JAPANESE -> selected.labelJa
+        UiLanguage.ENGLISH -> selected.labelEn
+    }
+    val statusText = if (applying) {
+        when (language) {
+            UiLanguage.CHINESE -> "正在同步…"
+            UiLanguage.JAPANESE -> "適用中…"
+            UiLanguage.ENGLISH -> "Applying…"
+        }
+    } else {
+        selectedName
+    }
+    val summary = when (language) {
+        UiLanguage.CHINESE -> "独立于图标设置：同步全部 HyperOS 系统应用、控制中心及类原生 / Google 系应用强调色，无需重启 SystemUI"
+        UiLanguage.JAPANESE -> "アイコン設定とは独立：HyperOS システムアプリ・コントロールセンター・Google アプリに SystemUI 再起動なしで即時反映"
+        UiLanguage.ENGLISH -> "Independent of icon settings: syncs HyperOS system apps, Control Center, and Material You / Google apps without restarting SystemUI"
+    }
+    val cardBg = MiuixTheme.colorScheme.surfaceContainer
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = statusText,
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("system-accent-picker"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (accent in SystemAccent.entries) {
+                val isSelected = accent == selected
+                val swatch = Color(accent.swatchArgb)
+                val label = when (language) {
+                    UiLanguage.CHINESE -> accent.labelZh
+                    UiLanguage.JAPANESE -> accent.labelJa
+                    UiLanguage.ENGLISH -> accent.labelEn
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .then(
+                            if (isSelected) Modifier.border(2.2.dp, swatch, CircleShape)
+                            else Modifier,
+                        )
+                        .clickable(
+                            enabled = !applying,
+                            role = Role.RadioButton,
+                            onClickLabel = label,
+                        ) { onSelect(accent) }
+                        .testTag("system-accent-${accent.name.lowercase()}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (isSelected) 24.dp else 26.dp)
+                            .clip(CircleShape)
+                            .background(swatch)
+                            .then(
+                                if (isSelected) Modifier.border(1.5.dp, cardBg, CircleShape)
+                                else Modifier,
+                            ),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = summary,
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+    }
 }

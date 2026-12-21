@@ -1,8 +1,8 @@
 package io.github.suzukinatsume.monoiconglass.theme.wallpaper
 
 import android.content.ContentProvider
-import android.content.ContentValues
 import android.content.Context
+import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
@@ -55,7 +55,7 @@ class WallpaperColorProvider : ContentProvider() {
         private const val SYSTEM_COLORS = "systemColors"
         private const val ROOT_COLORS = "rootColors"
         private const val ROOT_FROM_ANDROID = "rootFromAndroid"
-        private val HOOK_PACKAGES = listOf("com.miui.home", "com.android.systemui")
+        private val HOOK_PACKAGES = listOf("com.android.systemui")
         internal val URI: Uri = Uri.parse("content://${WallpaperSourceRepository.MODULE}.wallpaper.color/home")
 
         internal fun read(context: Context): Colors? = runCatching {

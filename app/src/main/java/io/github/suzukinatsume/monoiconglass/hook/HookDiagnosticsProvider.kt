@@ -9,18 +9,18 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 
-/** Only same-user, real launcher/SystemUI callers may publish their own diagnostic snapshot. */
+/** Same-user SystemUI diagnostics. */
 class HookDiagnosticsProvider : ContentProvider() {
     private val snapshotLock = Any()
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        require(method == HookDiagnostics.METHOD_REPORT && arg == null)
         val app = context ?: error("Diagnostics unavailable")
         val uid = Binder.getCallingUid()
         val pid = Binder.getCallingPid()
         if (uid / 100_000 != Process.myUid() / 100_000) throw SecurityException("Different Android user")
-        val allowed = listOf("com.miui.home", "com.android.systemui").filter { pkg ->
+        require(method == HookDiagnostics.METHOD_REPORT && arg == null)
+        val allowed = listOf("com.android.systemui").filter { pkg ->
             runCatching { app.packageManager.getApplicationInfo(pkg, 0).uid == uid }.getOrDefault(false)
         }
         if (allowed.isEmpty()) throw SecurityException("Diagnostics caller is outside the hooked scopes")

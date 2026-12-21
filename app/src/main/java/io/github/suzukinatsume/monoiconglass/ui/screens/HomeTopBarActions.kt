@@ -24,30 +24,34 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun HomeTopBarActions(modifier: Modifier = Modifier) {
     val ticket by HyperOs4ThemeSync.applyState.collectAsState()
+    val restarting by HyperOs4ThemeSync.restartingSystemUi.collectAsState()
+    val status by HyperOs4ThemeSync.status.collectAsState()
     val strings = LocalStrings.current
     val context = LocalContext.current.applicationContext
-    val ready = ticket.phase == ApplyPhase.READY
+    val busy = restarting || ticket.phase == ApplyPhase.APPLYING
+    val enabled = !busy
     val primary = MiuixTheme.colorScheme.primary
     Row(verticalAlignment = Alignment.CenterVertically) {
-        val hint = when (ticket.phase) {
-            ApplyPhase.READY -> strings.iconsReady
-            ApplyPhase.PREPARING -> strings.preparingIcons
-            ApplyPhase.APPLYING -> strings.restarting
-            ApplyPhase.FAILED -> strings.prepareFailed
-            ApplyPhase.IDLE -> null
+        val hint = when {
+            busy -> strings.restarting
+            ticket.phase == ApplyPhase.READY -> strings.iconsReady
+            ticket.phase == ApplyPhase.PREPARING -> strings.preparingIcons
+            ticket.phase == ApplyPhase.FAILED -> if ("ROOT_REQUIRED" in status) strings.rootNeeded else strings.prepareFailed
+            else -> null
         }
         if (hint != null) Text(hint, fontSize = 12.sp, maxLines = 1,
             modifier = Modifier.padding(end = 8.dp))
         Box(modifier.heightIn(min = 48.dp).clip(CircleShape)
-            .clickable(enabled = ready, role = Role.Button, onClickLabel = strings.applyAction) {
-                HyperOs4ThemeSync.applyPrepared(ticket) { success ->
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = strings.applyAction) {
+                HyperOs4ThemeSync.restartSystemUiNow { success ->
                     Toast.makeText(context, if (success) strings.restartDone else strings.restartFailed,
                         Toast.LENGTH_SHORT).show()
                 }
             }, contentAlignment = Alignment.Center) {
-            Text(strings.applyIcons, color = primary.copy(alpha = if (ready) 1f else 0.4f),
-                modifier = Modifier.background(primary.copy(alpha = if (ready) 0.14f else 0.06f), CircleShape)
-                    .padding(horizontal = 16.dp, vertical = 7.dp))
+            Text(strings.applyIcons, color = primary.copy(alpha = if (enabled) 1f else 0.4f),
+                fontSize = 13.sp, maxLines = 1,
+                modifier = Modifier.background(primary.copy(alpha = if (enabled) 0.14f else 0.06f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 7.dp))
         }
     }
 }

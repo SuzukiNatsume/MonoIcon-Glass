@@ -42,6 +42,15 @@ object ThemeArchiveInstaller {
     fun canRecoverMissingOriginal(context: Context): Boolean = call(context, "recoverable") == "1"
     fun recoverMissingOriginal(context: Context): ThemeArchiveResult = ThemeArchiveProtocol.result(call(context, "recover"))
 
+    /** Only supplement a restricted catalog during an existing, authorized theme sync. */
+    internal fun packageCatalog(): Set<String> {
+        val session = current.get() ?: return emptySet()
+        val lines = session.request("package-list", null).lines()
+        val names = lines.dropLast(1).map { it.removePrefix(ASSET) }.toSet()
+        check(names.size == lines.last().toInt()) { "Incomplete APK catalog" }
+        return names
+    }
+
     internal fun largeIconCatalog(context: Context): List<LargeIconResources.Asset> {
         val assets = mutableListOf<LargeIconResources.Asset>()
         val lines = call(context, "large-list").lines()
@@ -58,6 +67,36 @@ object ThemeArchiveInstaller {
         ThemeArchiveProtocol.result(call(context, "large-apply", patch))
 
     internal fun restoreLargeIcons(context: Context) = ThemeArchiveProtocol.result(call(context, "large-restore"))
+
+    internal fun applySystemAccent(
+        context: Context,
+        accent: io.github.suzukinatsume.monoiconglass.config.SystemAccent,
+    ): Int {
+        val payload = File.createTempFile("monoicon-accent-", ".txt", context.cacheDir)
+        return try {
+            payload.writeText(accent.name, Charsets.UTF_8)
+            call(context, "accent-apply", payload).trim().toIntOrNull() ?: 0
+        } finally {
+            payload.delete()
+        }
+    }
+
+    internal fun reconcileSystemAccent(
+        context: Context,
+        accent: io.github.suzukinatsume.monoiconglass.config.SystemAccent,
+    ): Int {
+        val payload = File.createTempFile("monoicon-accent-", ".txt", context.cacheDir)
+        return try {
+            payload.writeText(accent.name, Charsets.UTF_8)
+            call(context, "accent-reconcile", payload).trim().toIntOrNull() ?: 0
+        } finally {
+            payload.delete()
+        }
+    }
+
+    internal fun restoreSystemAccent(context: Context) {
+        call(context, "accent-restore")
+    }
 
     private val current = ThreadLocal<Session>()
 
@@ -98,7 +137,7 @@ object ThemeArchiveInstaller {
                     when {
                         line.startsWith(WARNING) -> logw("MonoIcon.Theme", line.removePrefix(WARNING))
                         line.startsWith(ASSET) -> {
-                            check(verb == "large-list" && assets.length + line.length < 4194304)
+                            check((verb == "large-list" || verb == "package-list") && assets.length + line.length < 4194304)
                             assets.appendLine(line)
                         }
                         line.startsWith(MARKER) -> return@submit assets.append(

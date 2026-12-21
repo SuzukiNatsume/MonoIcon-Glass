@@ -15,14 +15,18 @@ import top.yukonga.miuix.kmp.theme.*
 @Composable
 fun MonoIconTheme(
     seedColor: Int,
-    @Suppress("UNUSED_PARAMETER") paletteStyle: ThemePaletteStyle,
+    paletteStyle: ThemePaletteStyle,
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
     val activity = LocalActivity.current
     val settings = rememberUiSettings()
     val isDark = when (settings.themeMode) { 1 -> false; 2 -> true; else -> darkTheme }
-    val style = runCatching { ThemePaletteStyle.valueOf(settings.colorStyle) }.getOrDefault(ThemePaletteStyle.TonalSpot)
+    val style = if (paletteStyle == ThemePaletteStyle.Monochrome) {
+        ThemePaletteStyle.Monochrome
+    } else {
+        runCatching { ThemePaletteStyle.valueOf(settings.colorStyle) }.getOrDefault(ThemePaletteStyle.TonalSpot)
+    }
     val supports2025 = style in setOf(ThemePaletteStyle.TonalSpot, ThemePaletteStyle.Neutral, ThemePaletteStyle.Vibrant, ThemePaletteStyle.Expressive)
     val spec = if (settings.colorSpec == "Spec2025" && supports2025) ThemeColorSpec.Spec2025 else ThemeColorSpec.Spec2021
     val keyColor = Color(if (settings.keyColor != 0) settings.keyColor else seedColor)

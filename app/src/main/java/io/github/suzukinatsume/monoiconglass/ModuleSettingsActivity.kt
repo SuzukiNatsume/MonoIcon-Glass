@@ -36,6 +36,9 @@ class ModuleSettingsActivity : ComponentActivity() {
     private var installedAppsGranted by mutableStateOf(false)
     private val installedAppsRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         installedAppsGranted = InstalledAppsPermission.isGranted(this)
+        if (installedAppsGranted && ConfigManager.xposedService() != null && HyperOs4Environment.isSupported(this)) {
+            HyperOs4ThemeSync.enqueue(this, HyperOs4ThemeSync.SCAN)
+        }
     }
 
     /**
@@ -73,11 +76,12 @@ class ModuleSettingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val previousPermission = installedAppsGranted
         installedAppsGranted = InstalledAppsPermission.isGranted(this)
         WallpaperSourceRepository.setPreviewActive(wallpaperPreviewOwner, active = true)
         if (HyperOs4Environment.isSupported(this) &&
             (ConfigManager.xposedService() != null || !ConfigManager.isEnabledFromUi())) {
-            HyperOs4ThemeSync.enqueue(this, if (HyperOs4ThemeSync.needsReconcile(this))
+            HyperOs4ThemeSync.enqueue(this, if (previousPermission != installedAppsGranted || HyperOs4ThemeSync.needsReconcile(this))
                 HyperOs4ThemeSync.SCAN else HyperOs4ThemeSync.LARGE)
         }
     }

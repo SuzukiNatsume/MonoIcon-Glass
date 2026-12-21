@@ -20,6 +20,7 @@ import io.github.suzukinatsume.monoiconglass.theme.mask.LawniconsAssetSource
 import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
 import io.github.suzukinatsume.monoiconglass.theme.render.ColoredMonochromeDrawable
 import io.github.suzukinatsume.monoiconglass.theme.render.ThemedIconBuilder
+import io.github.suzukinatsume.monoiconglass.theme.render.AndroidFallback
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Chain
 import java.lang.ref.WeakReference
@@ -288,7 +289,9 @@ internal object SystemUiIconHooks {
         IconDrawableCache.get(pkg)?.let { return it }
         val context = contextOf(manager) ?: return null
         return try {
-            val icon = context.packageManager.getApplicationIcon(pkg)
+            val pm = context.packageManager
+            val app = pm.getApplicationInfo(pkg, android.content.pm.PackageManager.ApplicationInfoFlags.of(0))
+            val icon = if (app.icon == 0) AndroidFallback.drawable() else pm.getApplicationIcon(app)
             IconDrawableCache.put(pkg, icon)
             icon
         } catch (_: Throwable) {
