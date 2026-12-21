@@ -107,6 +107,17 @@ class NotificationGlassTest {
         // Fully on Control Center: Cover Sheet completely hidden
         assertFalse(CoverSheetMath.computeFrame(0f, 1f, false, 0f, isKeyguard = false, enabled = true, screenHeight = h, maxCornerPx = corner).visible)
         assertFalse(CoverSheetMath.computeFrame(1f, 1f, isSwitching = true, switchProgress = 0f, isKeyguard = false, enabled = true, screenHeight = h, maxCornerPx = corner).visible)
+
+        // In-window notification blur must stay OFF when shade is closed (Heads-Up) or curtain too shallow/faint
+        val idle = CoverSheetMath.computeFrame(0f, 0f, false, 1f, isKeyguard = false, enabled = true, screenHeight = h, maxCornerPx = corner)
+        val shallow = CoverSheetMath.computeFrame(0.05f, 0f, false, 1f, isKeyguard = false, enabled = true, screenHeight = h, maxCornerPx = corner)
+        val faintSwitch = CoverSheetMath.computeFrame(1f, 1f, isSwitching = true, switchProgress = 0.25f, isKeyguard = false, enabled = true, screenHeight = h, maxCornerPx = corner)
+        assertFalse(CoverSheetMath.useInWindowNotificationBlur(idle, h))
+        assertFalse(CoverSheetMath.useInWindowNotificationBlur(shallow, h))
+        assertFalse(CoverSheetMath.useInWindowNotificationBlur(faintSwitch, h))
+        assertTrue(CoverSheetMath.useInWindowNotificationBlur(mid, h))
+        assertTrue(CoverSheetMath.useInWindowNotificationBlur(full, h))
+        assertTrue(CoverSheetMath.useInWindowNotificationBlur(sw, h))
     }
     @Test fun combinedBackdropScaleDecouplesNotificationAndControlCenterBlur() {
         // Pure Notification vs pure Control Center with independent blur percentages

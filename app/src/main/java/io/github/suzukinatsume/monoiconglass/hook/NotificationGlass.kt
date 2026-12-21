@@ -343,6 +343,35 @@ internal object NotificationGlassHook {
             }
         }
 
+        fun reconfigureNotificationSharedContainers(
+            clearMode: Boolean,
+            tintPercent: Int,
+            inWindowBackdrop: Boolean,
+        ) {
+            if (applying) return
+            applying = true
+            try {
+                sharedContainers.keys.toList()
+                    .filter { it.javaClass.name.contains("Notification") }
+                    .forEach { container ->
+                        val r = NotificationGlass.radius(
+                            (18 * container.resources.displayMetrics.density).roundToInt(),
+                            tintPercent,
+                        )
+                        configureSharedContainer(
+                            container = container,
+                            enable = true,
+                            clearMode = clearMode,
+                            r = r,
+                            tintPercent = tintPercent,
+                            inWindowBackdrop = inWindowBackdrop,
+                        )
+                    }
+            } finally {
+                applying = false
+            }
+        }
+
         fun applyVolumeBackdrop(view: View) {
             if (applying) return
             val clearMode = ctrlTint < 0
@@ -366,10 +395,21 @@ internal object NotificationGlassHook {
             val kind = panelKind(view) ?: return
             val tint = tintFor(kind)
             val bgBlur = backgroundBlurFor(kind)
-            val useCoverSheet = active && kind == PanelKind.NOTIFICATION &&
-                lockscreenBackdrop && !lastIsKeyguard
+            val useCoverSheet = active && kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
             val clearMode = active && tint < 0
             val enable = clearMode || useCoverSheet || (active && kind != PanelKind.VOLUME && bgBlur < 100)
+            if (active && !view.isAttachedToWindow &&
+                (enable || (kind == PanelKind.NOTIFICATION && lockscreenBackdrop && !lastIsKeyguard)) &&
+                attachWatched.put(view, true) == null) {
+                view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        v.removeOnAttachStateChangeListener(this)
+                        attachWatched.remove(v)
+                        if (v in originals) runCatching { apply(v, true) }
+                    }
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                })
+            }
             if (!enable && view !in local) return
             applying = true
             try {
@@ -416,17 +456,6 @@ internal object NotificationGlassHook {
                     return
                 }
 
-                if (enable && !view.isAttachedToWindow && attachWatched.put(view, true) == null) {
-                    view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                        override fun onViewAttachedToWindow(v: View) {
-                            v.removeOnAttachStateChangeListener(this)
-                            attachWatched.remove(v)
-                            if (v in originals) runCatching { apply(v, true) }
-                        }
-                        override fun onViewDetachedFromWindow(v: View) = Unit
-                    })
-                }
-
                 if (enable) {
                     setRadius.invoke(view, if (useCoverSheet) r.coerceAtLeast(1) else 0)
                     setGlass.invoke(view, r, r)
@@ -458,7 +487,7 @@ internal object NotificationGlassHook {
 
         fun applyShadeScale(view: View) {
             if (applying) return
-            val notifScale = if (lockscreenBackdrop && !lastIsKeyguard) 0.25f else NotificationGlass.passTextureScale(notifTint)
+            val notifScale = if (isCoverSheetActive()) 0.25f else NotificationGlass.passTextureScale(notifTint)
             val ctrlScale = NotificationGlass.passTextureScale(ctrlTint)
             val targetScale = maxOf(notifScale, ctrlScale)
             val currentScale = runCatching { passScale?.invoke(view) as? Float }.getOrNull() ?: -1f
@@ -472,6 +501,12 @@ internal object NotificationGlassHook {
         }
     }
     private val cardBlur by lazy { runCatching { CardBlur() }.getOrNull() }
+
+    private fun isCoverSheetActive(): Boolean =
+        lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingNotifications
+
+    private fun isCoverSheetActiveFor(view: View): Boolean =
+        lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingView(view)
 
     private fun tintFor(kind: PanelKind): Int = when (kind) {
         PanelKind.NOTIFICATION -> notifTint
@@ -562,7 +597,7 @@ internal object NotificationGlassHook {
         val hostParent = (unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? ViewGroup)
             ?: (unwrapLazy(runCatching { fNotifPanelView?.get(ctrlObj) }.getOrNull()) as? ViewGroup)
         val appCtx = runCatching { fAppContext?.get(ctrlObj) as? Context }.getOrNull()
-        val prevCoverVisible = coverSheet.isVisible
+        val prevCoverBacking = coverSheet.isBackingNotifications
         coverSheet.update(
             panelView = hostParent,
             appContext = appCtx,
@@ -574,7 +609,7 @@ internal object NotificationGlassHook {
             enabled = lockscreenBackdrop,
             notifBlurPercent = notifBlur,
         )
-        if ((prevCoverVisible != coverSheet.isVisible) || kgChanged) {
+        if ((prevCoverBacking != coverSheet.isBackingNotifications) || kgChanged) {
             rebindNotificationCards()
         }
 
@@ -597,9 +632,25 @@ internal object NotificationGlassHook {
     }
 
     private fun rebindNotificationCards() {
+        val active = runCatching { ConfigManager.isEnabled() }.getOrDefault(true)
+        val useCover = active && isCoverSheetActive()
+        val notifNeedsShared = useCover || (active && (notifTint < 0 || notifBlur < 100))
+        if (!notifNeedsShared) {
+            runCatching {
+                cardBlur?.restoreSharedContainers { it.javaClass.name.contains("Notification") }
+            }
+        } else {
+            runCatching {
+                cardBlur?.reconfigureNotificationSharedContainers(
+                    clearMode = active && notifTint < 0,
+                    tintPercent = notifTint,
+                    inWindowBackdrop = useCover,
+                )
+            }
+        }
         originals.keys.toList().forEach { view ->
             if (panelKind(view) == PanelKind.NOTIFICATION) {
-                runCatching { cardBlur?.apply(view, true) }
+                runCatching { cardBlur?.apply(view, active) }
             }
         }
     }
@@ -816,8 +867,7 @@ internal object NotificationGlassHook {
                 if (chain.getArg(0) == null) return@intercept chain.proceed()
                 val kind = panelKind(view) ?: return@intercept chain.proceed()
                 if (kind == PanelKind.VOLUME) return@intercept chain.proceed()
-                val useCoverSheet = kind == PanelKind.NOTIFICATION &&
-                    lockscreenBackdrop && !lastIsKeyguard
+                val useCoverSheet = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
                 if (!useCoverSheet && tintFor(kind) >= 0 && backgroundBlurFor(kind) >= 100) {
                     return@intercept chain.proceed()
                 }
@@ -840,12 +890,12 @@ internal object NotificationGlassHook {
                 // Restore any cards or containers whose panel returned to stock (tint >= 0, blur == 100, no Cover Sheet).
                 local.keys.toList().forEach { view ->
                     val kind = panelKind(view) ?: return@forEach
-                    val useCover = kind == PanelKind.NOTIFICATION && lockscreenBackdrop && !lastIsKeyguard
+                    val useCover = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
                     if (!useCover && tintFor(kind) >= 0 && backgroundBlurFor(kind) == 100) {
                         runCatching { cardBlur?.apply(view, false) }
                     }
                 }
-                val notifStock = !lockscreenBackdrop && notifTint >= 0 && notifBlur == 100
+                val notifStock = !isCoverSheetActive() && notifTint >= 0 && notifBlur == 100
                 val ctrlStock = ctrlTint >= 0 && ctrlBlur == 100
                 if (notifStock || ctrlStock) {
                     runCatching {
@@ -898,7 +948,7 @@ internal object NotificationGlassHook {
             if (kind == PanelKind.VOLUME && view !in originals && count == 1) {
                 runCatching { cardBlur?.applyVolumeBackdrop(view) }
             }
-            val useCover = kind == PanelKind.NOTIFICATION && lockscreenBackdrop && !lastIsKeyguard
+            val useCover = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
             // MiGlass cards use setMiGlassBlurRadius exclusively; zero out redundant
             // setMiBackgroundBlurRadius passes when clear/independent glass or Cover Sheet is active.
             if (count == 1 && view in originals &&

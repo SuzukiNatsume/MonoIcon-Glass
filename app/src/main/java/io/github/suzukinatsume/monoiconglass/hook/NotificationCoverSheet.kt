@@ -151,6 +151,20 @@ internal object CoverSheetMath {
         val weighted = (n * notifTarget + c * ctrlTarget) / total
         return weighted.coerceIn(0f, 1f)
     }
+
+    /**
+     * Returns whether notification cards should sample in-window ([CoverSheetHost], `pass = false`)
+     * instead of behind-window (`pass = true`).
+     *
+     * Must be `false` when the shade is closed (Heads-Up notifications over Home/Apps) or when
+     * the Cover Sheet curtain is still too shallow / faint to back the top notification slot —
+     * otherwise HWUI samples transparent `(0,0,0,0)` in-window pixels and renders cards solid black.
+     */
+    fun useInWindowNotificationBlur(frame: CoverSheetFrame, screenHeight: Int): Boolean {
+        if (!frame.visible || frame.alpha < 0.5f) return false
+        if (screenHeight <= 0) return false
+        return frame.revealHeight >= (screenHeight * 0.14f).roundToInt()
+    }
 }
 
 /**
@@ -176,6 +190,7 @@ internal class NotificationCoverSheetController {
     private var currentRevealHeight = 0
     private var currentCornerRadius = 0f
     private var lastAppliedBlurPercent = -1
+    private var backingNotifications = false
 
     @Volatile private var cachedWallpaper: Bitmap? = null
     @Volatile private var cachedWallpaperId = Int.MIN_VALUE
@@ -184,6 +199,16 @@ internal class NotificationCoverSheetController {
 
     val isVisible: Boolean
         get() = hostRef?.get()?.visibility == View.VISIBLE
+
+    val isBackingNotifications: Boolean
+        get() = isVisible && backingNotifications
+
+    fun isBackingView(view: View): Boolean {
+        if (!isBackingNotifications) return false
+        val host = hostRef?.get() ?: return false
+        if (!view.isAttachedToWindow) return false
+        return host.rootView === view.rootView
+    }
 
     fun ensureAttached(panelView: ViewGroup, appContext: Context) {
         if (attachedParentRef?.get() === panelView && hostRef?.get()?.parent === panelView) {
@@ -301,6 +326,7 @@ internal class NotificationCoverSheetController {
         notifBlurPercent: Int,
     ) {
         if (!enabled) {
+            backingNotifications = false
             hostRef?.get()?.let { host ->
                 if (host.visibility != View.GONE) {
                     host.visibility = View.GONE
@@ -332,12 +358,15 @@ internal class NotificationCoverSheetController {
         )
 
         if (!frame.visible) {
+            backingNotifications = false
             if (host.visibility != View.GONE) {
                 host.visibility = View.GONE
                 host.alpha = 0f
             }
             return
         }
+
+        backingNotifications = CoverSheetMath.useInWindowNotificationBlur(frame, screenHeight)
 
         if (host.visibility != View.VISIBLE) {
             refreshWallpaperIfNeeded(ctx)
