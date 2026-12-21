@@ -19,6 +19,7 @@ import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import android.os.Process
 
 /**
  * System notifications (e.g. USB charging, `android:drawable/ic_miui_usb`) can carry custom
@@ -39,7 +40,12 @@ internal object SystemNotificationIcons {
 
     private val pending = WeakHashMap<ImageView, Binding>()
     private val savedBackgrounds = WeakHashMap<ImageView, Drawable>()
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            task.run()
+        }, "SukaNotificationArtwork")
+    }
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     fun install(api: XposedInterface, cl: ClassLoader) {

@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationGlassTest {
+    @Test fun captureResolutionTracksOnlyTheVisiblePanel() {
+        assertEquals(.25f, NotificationGlass.visibleTextureScale(1f, .25f, 0f, 1f), 0f)
+        assertEquals(1f, NotificationGlass.visibleTextureScale(1f, .25f, 1f, 0f), 0f)
+        assertEquals(.625f, NotificationGlass.visibleTextureScale(1f, .25f, .5f, .5f), 0f)
+        assertEquals(.25f, NotificationGlass.visibleTextureScale(1f, .25f, 0f, 0f), 0f)
+    }
+
     @Test fun importsPanelOpticsWithoutReplacingFloatingGeometry() {
         val floating = FloatArray(42) { it.toFloat() }
         val panel = FloatArray(42) { it / 100f }

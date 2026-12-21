@@ -21,7 +21,7 @@ object ConfigManager {
 
     private const val TAG = "MonoIcon.Config"
     private const val PREFS_NAME = "monoicon_config"
-    private const val KEY_ENABLED = "enabled"
+    internal const val KEY_ENABLED = "enabled"
     internal const val KEY_GLASS = "glass_mode"
     internal const val KEY_SHADE_BLUR = "shade_blur_percent"
     internal const val KEY_NOTIFICATION_TINT = "notification_glass_tint"

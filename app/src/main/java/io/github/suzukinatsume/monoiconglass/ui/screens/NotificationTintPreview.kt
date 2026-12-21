@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -29,20 +31,22 @@ internal fun NotificationTintPreview(percent: Int, backgroundBlur: Int, label: S
     val ink = if (dark) Color.White else Color.Black
     val tint = if (dark) Color(0xffeef3f8) else Color.White
     val opacity = NotificationGlass.opacity(.10f, percent, dark)
-    val sky = Brush.linearGradient(listOf(Color(0xff88caff), Color(0xff315194), Color(0xffffbc72)))
+    val sky = remember { Brush.linearGradient(listOf(Color(0xff88caff), Color(0xff315194), Color(0xffffbc72))) }
+    val image = remember(wallpaper) { wallpaper?.takeUnless { it.isRecycled }?.asImageBitmap() }
+    fun previewRadius(radius: Float) = (radius * 2f).roundToInt() / 2f
     @Composable fun Backdrop(modifier: Modifier) {
-        if (wallpaper != null && !wallpaper.isRecycled) {
-            Image(wallpaper.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
+        if (image != null && wallpaper?.isRecycled == false) {
+            Image(image, null, modifier, contentScale = ContentScale.Crop)
         } else Box(modifier.background(sky))
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
         .height(122.dp).clip(RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
         val width = maxWidth
         val backdropRadius = backgroundBlur * .06f
-        Backdrop(Modifier.fillMaxSize().blur(backdropRadius.dp))
+        Backdrop(Modifier.fillMaxSize().blur(previewRadius(backdropRadius).dp))
         Box(Modifier.fillMaxWidth(.82f).height(48.dp).clip(CircleShape)
             .border(1.dp, Color.White.copy(alpha = .42f), CircleShape), contentAlignment = Alignment.Center) {
-            Backdrop(Modifier.requiredSize(width, 122.dp).blur((backdropRadius + 10f * NotificationGlass.clarityScale(percent)).dp))
+            Backdrop(Modifier.requiredSize(width, 122.dp).blur(previewRadius(backdropRadius + 10f * NotificationGlass.clarityScale(percent)).dp))
             Row(Modifier.fillMaxSize().background(tint.copy(alpha = opacity)).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.foundation.Image(Icons.Rounded.Search, null, Modifier.size(20.dp),

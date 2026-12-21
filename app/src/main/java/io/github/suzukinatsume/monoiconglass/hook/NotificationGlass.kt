@@ -1,6 +1,9 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import kotlin.math.roundToInt
@@ -40,6 +43,12 @@ internal object NotificationGlass {
         if (percent >= 0) return 0.25f
         val t = (-percent.coerceIn(-100, 0)) / 100f
         return (0.25f + 0.75f * t).coerceIn(0.25f, 1.0f)
+    }
+
+    fun visibleTextureScale(notif: Float, control: Float, notifWeight: Float, controlWeight: Float): Float {
+        val total = notifWeight + controlWeight
+        if (total <= 0.0001f) return .25f
+        return (notif * notifWeight + control * controlWeight) / total
     }
 
     fun blurAdjustment(shade: Boolean, background: Int, glass: Int) =
@@ -142,13 +151,14 @@ internal object NotificationGlassHook {
 
     private val shadeViews = java.util.WeakHashMap<View, ShadeProviderKind>()
     private val shadeBaseRadii = java.util.WeakHashMap<View, IntArray>()
+    private var glassEnabled = true
     private var notifTint = 0
     private var notifBlur = 100
     private var ctrlTint = 0
     private var ctrlBlur = 100
     private var lockscreenBackdrop = false
 
-    private val coverSheet = NotificationCoverSheetController()
+    private val coverSheet = NotificationCoverSheetController { syncCoverSheetAndBackdrop() }
     @Volatile private var shadeController: Any? = null
     private var lastNotifRatio = 0f
     private var lastCtrlRatio = 0f
@@ -226,6 +236,9 @@ internal object NotificationGlassHook {
             type.getDeclaredMethod("setPassTextureScale", Float::class.javaPrimitiveType)
         }.getOrNull()
 
+        private data class SharedStyle(val radius: Int, val textureScale: Float, val clear: Boolean, val cover: Boolean)
+        private val appliedSharedStyles = java.util.WeakHashMap<View, SharedStyle>()
+
         private fun captureState(view: View) = LocalState(
             radius = radius.invoke(view) as Int,
             mode = mode.invoke(view) as Int,
@@ -295,6 +308,9 @@ internal object NotificationGlassHook {
             inWindowBackdrop: Boolean,
         ) {
             if (!enable && container !in sharedContainers) return
+            val style = SharedStyle(r, if (clearMode) NotificationGlass.passTextureScale(tintPercent) else 0f,
+                clearMode, inWindowBackdrop)
+            if (enable && appliedSharedStyles[container] == style) return
             val isNew = container !in sharedContainers
             val state = sharedContainers.getOrPut(container) { captureState(container) }
             if (enable) {
@@ -328,7 +344,9 @@ internal object NotificationGlassHook {
                         }
                     }
                 }
+                appliedSharedStyles[container] = style
             } else {
+                appliedSharedStyles.remove(container)
                 setRadius.invoke(container, state.radius)
                 setGlass.invoke(container, state.radius, state.radius)
                 setMode.invoke(container, state.mode)
@@ -532,7 +550,15 @@ internal object NotificationGlassHook {
             if (applying) return
             val notifScale = if (isCoverSheetActive()) 0.25f else NotificationGlass.passTextureScale(notifTint)
             val ctrlScale = NotificationGlass.passTextureScale(ctrlTint)
-            val targetScale = maxOf(notifScale, ctrlScale)
+            val targetScale = when (shadeViews[view]) {
+                ShadeProviderKind.NOTIFICATION -> notifScale
+                ShadeProviderKind.CONTROL_CENTER -> ctrlScale
+                else -> if (lastIsSwitching) {
+                    NotificationGlass.visibleTextureScale(notifScale, ctrlScale, lastSwitchProgress, 1f - lastSwitchProgress)
+                } else {
+                    NotificationGlass.visibleTextureScale(notifScale, ctrlScale, lastNotifRatio, lastCtrlRatio)
+                }
+            }
             val currentScale = runCatching { passScale?.invoke(view) as? Float }.getOrNull() ?: -1f
             if (kotlin.math.abs(currentScale - targetScale) <= 0.01f) return
             applying = true
@@ -562,12 +588,15 @@ internal object NotificationGlassHook {
         PanelKind.VOLUME -> 100
     }
 
-    private fun refreshSettings() {
-        notifBlur = runCatching { ConfigManager.shadeBlurForHooks() }.getOrDefault(100)
-        notifTint = runCatching { ConfigManager.notificationTintForHooks() }.getOrDefault(0)
-        ctrlBlur = runCatching { ConfigManager.controlCenterBlurForHooks() }.getOrDefault(100)
-        ctrlTint = runCatching { ConfigManager.controlCenterTintForHooks() }.getOrDefault(0)
-        lockscreenBackdrop = runCatching { ConfigManager.notificationLockscreenBackdropForHooks() }.getOrDefault(false)
+    private fun refreshSettings(prefs: SharedPreferences) {
+        glassEnabled = prefs.getBoolean(ConfigManager.KEY_ENABLED, true)
+        fun read(key: String, default: Int, min: Int): Int =
+            if (glassEnabled) prefs.getInt(key, default).coerceIn(min, 100) else default
+        notifTint = read(ConfigManager.KEY_NOTIFICATION_TINT, 0, -100)
+        notifBlur = read(ConfigManager.KEY_SHADE_BLUR, 100, 0)
+        ctrlTint = read(ConfigManager.KEY_CONTROL_CENTER_TINT, 0, -100)
+        ctrlBlur = read(ConfigManager.KEY_CONTROL_CENTER_BLUR, 100, 0)
+        lockscreenBackdrop = glassEnabled && prefs.getBoolean(ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP, false)
     }
 
     private fun readFloatFlow(flow: Any?): Float {
@@ -665,9 +694,10 @@ internal object NotificationGlassHook {
             switchProgress = lastSwitchProgress,
             notifBlurPercent = notifBlur,
             ctrlBlurPercent = ctrlBlur,
-            lockscreenBackdrop = lockscreenBackdrop,
+            lockscreenBackdrop = lockscreenBackdrop && coverSheet.isWallpaperReady,
             isKeyguard = isKg,
         )
+        if (lastIsSwitching) combinedShadeContainer()?.let { cardBlur?.applyShadeScale(it) }
         if (kotlin.math.abs(newScale - lastShadeScale) > 0.004f) {
             lastShadeScale = newScale
             reapplyCombinedShadeBlur()
@@ -675,7 +705,7 @@ internal object NotificationGlassHook {
     }
 
     private fun rebindNotificationCards() {
-        val active = runCatching { ConfigManager.isEnabled() }.getOrDefault(true)
+        val active = glassEnabled
         val useCover = active && isCoverSheetActive()
         val notifNeedsShared = useCover || (active && (notifTint < 0 || notifBlur < 100))
         if (!notifNeedsShared) {
@@ -710,7 +740,7 @@ internal object NotificationGlassHook {
 
     private fun effectiveShadeScale(kind: ShadeProviderKind): Float = when (kind) {
         ShadeProviderKind.NOTIFICATION ->
-            if (lockscreenBackdrop && !lastIsKeyguard) 0f else notifBlur.coerceIn(0, 100) / 100f
+            if (lockscreenBackdrop && coverSheet.isWallpaperReady && !lastIsKeyguard) 0f else notifBlur.coerceIn(0, 100) / 100f
         ShadeProviderKind.CONTROL_CENTER ->
             ctrlBlur.coerceIn(0, 100) / 100f
         ShadeProviderKind.COMBINED ->
@@ -721,7 +751,7 @@ internal object NotificationGlassHook {
                 switchProgress = lastSwitchProgress,
                 notifBlurPercent = notifBlur,
                 ctrlBlurPercent = ctrlBlur,
-                lockscreenBackdrop = lockscreenBackdrop,
+                lockscreenBackdrop = lockscreenBackdrop && coverSheet.isWallpaperReady,
                 isKeyguard = lastIsKeyguard,
             )
     }
@@ -791,7 +821,8 @@ internal object NotificationGlassHook {
 
     fun install(api: XposedInterface, loader: ClassLoader) {
         runCatching { installHeadsUpTracking(api, loader) }
-        refreshSettings()
+        val prefs = ConfigManager.hookPreferences()
+        if (prefs != null) refreshSettings(prefs)
         setBgBlurRadiusMethod = runCatching {
             View::class.java.getDeclaredMethod("setMiBackgroundBlurRadius", Integer.TYPE)
         }.getOrNull()
@@ -810,7 +841,7 @@ internal object NotificationGlassHook {
             bypassedBlendViews.remove(view)
             if (originals[view] !== profile) originals[view] = profile.copyOf()
             val next = runCatching {
-                val active = ConfigManager.isEnabled()
+                val active = glassEnabled
                 val material = if (active) panelMaterial(view, kind) else null
                 NotificationGlass.adjust(
                     profile = material?.let { NotificationGlass.alignMaterial(profile, it) } ?: profile,
@@ -820,7 +851,7 @@ internal object NotificationGlassHook {
                 )
             }.getOrDefault(profile)
             val result = if (next === profile) chain.proceed() else chain.proceed(arrayOf<Any?>(next))
-            runCatching { cardBlur?.apply(view, true) }
+            runCatching { cardBlur?.apply(view, glassEnabled) }
             result
         }
 
@@ -984,47 +1015,80 @@ internal object NotificationGlassHook {
             }
         }
 
-        // Re-submit unmodified ROM values through the same hook, never the previous tint.
-        listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == ConfigManager.KEY_SHADE_BLUR ||
-                key == ConfigManager.KEY_NOTIFICATION_TINT ||
-                key == ConfigManager.KEY_CONTROL_CENTER_BLUR ||
-                key == ConfigManager.KEY_CONTROL_CENTER_TINT ||
-                key == ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP ||
-                key == "enabled" || key == null) main.post {
-                refreshSettings()
-                lastShadeScale = -1f
-                runCatching { pollShadeStateFromController() }
-                // Restore any cards or containers whose panel returned to stock (tint >= 0, blur == 100, no Cover Sheet).
-                local.keys.toList().forEach { view ->
-                    val kind = panelKind(view) ?: return@forEach
-                    val useCover = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
-                    if (!useCover && tintFor(kind) >= 0 && backgroundBlurFor(kind) == 100) {
-                        runCatching { cardBlur?.apply(view, false) }
-                    }
-                }
-                val notifStock = !isCoverSheetActive() && notifTint >= 0 && notifBlur == 100
-                val ctrlStock = ctrlTint >= 0 && ctrlBlur == 100
-                if (notifStock || ctrlStock) {
-                    runCatching {
-                        cardBlur?.restoreSharedContainers { container ->
-                            val name = container.javaClass.name
-                            val isNotifCont = name.contains("Notification")
-                            val isCtrlCont = name.contains("ControlCenter")
-                            (notifStock && isNotifCont) || (ctrlStock && isCtrlCont)
+        // Remote preferences may dispatch several callbacks for one transaction. Read from the
+        // subscribed instance and commit only the newest values before the next frame.
+        val watched = setOf(ConfigManager.KEY_SHADE_BLUR, ConfigManager.KEY_NOTIFICATION_TINT,
+            ConfigManager.KEY_CONTROL_CENTER_BLUR, ConfigManager.KEY_CONTROL_CENTER_TINT,
+            ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP, ConfigManager.KEY_ENABLED)
+        val pending = java.util.concurrent.atomic.AtomicBoolean()
+        val rebindOnAttach = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                v.removeOnAttachStateChangeListener(this)
+                originals[v]?.let { profile -> runCatching { method.invoke(v, profile) } }
+            }
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        }
+        if (prefs != null) {
+            listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if ((key == null || key in watched) && pending.compareAndSet(false, true)) main.post {
+                    Choreographer.getInstance().postFrameCallback {
+                        pending.set(false)
+                        val started = SystemClock.uptimeMillis()
+                        val previousEnabled = glassEnabled
+                        val previousNotifTint = notifTint
+                        val previousCtrlTint = ctrlTint
+                        val previousNotifBlur = notifBlur
+                        val previousCtrlBlur = ctrlBlur
+                        val previousCover = lockscreenBackdrop
+                        refreshSettings(prefs)
+                        val enabledChanged = previousEnabled != glassEnabled
+                        val notifColor = enabledChanged || previousNotifTint != notifTint
+                        val ctrlColor = enabledChanged || previousCtrlTint != ctrlTint
+                        val notifChanged = notifColor || previousNotifBlur != notifBlur || previousCover != lockscreenBackdrop
+                        val ctrlChanged = ctrlColor || previousCtrlBlur != ctrlBlur
+                        if (!notifChanged && !ctrlChanged) return@postFrameCallback
+                        if (previousNotifBlur != notifBlur || previousCtrlBlur != ctrlBlur ||
+                            previousCover != lockscreenBackdrop) {
+                            runCatching { pollShadeStateFromController() }
                         }
+                        runCatching {
+                            cardBlur?.restoreSharedContainers { container ->
+                                val name = container.javaClass.name
+                                (notifChanged && name.contains("Notification") && !isCoverSheetActive() &&
+                                    notifTint >= 0 && notifBlur == 100) ||
+                                    (ctrlChanged && name.contains("ControlCenter") && ctrlTint >= 0 && ctrlBlur == 100)
+                            }
+                        }
+                        refreshBlur.forEach { it(notifChanged, ctrlChanged) }
+                        var updated = 0
+                        originals.toList().forEach { (view, profile) ->
+                            val kind = panelKind(view) ?: return@forEach
+                            val notification = kind == PanelKind.NOTIFICATION
+                            if (!(if (notification) notifChanged else ctrlChanged)) return@forEach
+                            if (view.isAttachedToWindow) {
+                                if (if (notification) notifColor else ctrlColor) {
+                                    runCatching { method.invoke(view, profile) }
+                                } else {
+                                    runCatching { cardBlur?.apply(view, glassEnabled) }
+                                }
+                                updated++
+                            } else {
+                                view.removeOnAttachStateChangeListener(rebindOnAttach)
+                                view.addOnAttachStateChangeListener(rebindOnAttach)
+                            }
+                        }
+                        android.util.Log.i("SukaGlass", "updated=$updated notifications=$notifChanged " +
+                            "controlCenter=$ctrlChanged tint=$notifTint/$ctrlTint blur=$notifBlur/$ctrlBlur " +
+                            "elapsedMs=${SystemClock.uptimeMillis() - started}")
                     }
-                }
-                refreshBlur.forEach { it() }
-                originals.toList().forEach { (view, profile) ->
-                    runCatching { method.invoke(view, profile) }
                 }
             }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
         }
-        ConfigManager.hookPreferences()?.registerOnSharedPreferenceChangeListener(listener)
     }
 
-    private fun installBlur(api: XposedInterface, name: String, count: Int): (() -> Unit)? {
+    private fun installBlur(api: XposedInterface, name: String, count: Int): ((Boolean, Boolean) -> Unit)? {
         val method = runCatching {
             View::class.java.getDeclaredMethod(name, *Array(count) { Int::class.javaPrimitiveType!! })
         }.getOrNull() ?: return null
@@ -1079,9 +1143,21 @@ internal object NotificationGlassHook {
                 Array<Any?>(count) { NotificationGlass.radius(base[it], percent, shade = false) },
             )
         }
-        return {
+        return { notificationChanged, controlChanged ->
             radii.toList().forEach { (view, base) ->
-                runCatching { method.invoke(view, *base.toTypedArray()) }
+                val affected = when (shadeViews[view]) {
+                    ShadeProviderKind.COMBINED -> notificationChanged || controlChanged
+                    ShadeProviderKind.NOTIFICATION -> notificationChanged
+                    ShadeProviderKind.CONTROL_CENTER -> controlChanged
+                    null -> when (panelKind(view)) {
+                        PanelKind.NOTIFICATION -> notificationChanged
+                        PanelKind.CONTROL_CENTER, PanelKind.VOLUME -> controlChanged
+                        null -> false
+                    }
+                }
+                if (affected && view.isAttachedToWindow) {
+                    runCatching { method.invoke(view, *base.toTypedArray()) }
+                }
             }
         }
     }

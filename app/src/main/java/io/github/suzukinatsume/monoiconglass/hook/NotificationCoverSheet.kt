@@ -19,6 +19,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -26,6 +27,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
+import android.os.Process
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -177,9 +179,16 @@ internal object CoverSheetMath {
  * NotificationStackScrollLayout sits above CoverSheetHost and uses in-window blur (pass=false)
  * so every NotificationBackgroundView refracts CoverSheetHost directly with its own MiGlass block.
  */
-internal class NotificationCoverSheetController {
+internal class NotificationCoverSheetController(private val onWallpaperReady: () -> Unit) {
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val io by lazy { Executors.newSingleThreadExecutor() }
+    private val io by lazy {
+        Executors.newSingleThreadExecutor { task ->
+            Thread({
+                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                task.run()
+            }, "SukaCoverWallpaper")
+        }
+    }
 
     private var hostRef: WeakReference<FrameLayout>? = null
     private var rawViewRef: WeakReference<ImageView>? = null
@@ -190,12 +199,18 @@ internal class NotificationCoverSheetController {
     private var currentRevealHeight = 0
     private var currentCornerRadius = 0f
     private var lastAppliedBlurPercent = -1
+    private var lastBlurDensity = 0f
+    private var wallpaperRequestRunning = false
+    private var wallpaperChangedWhileLoading = false
+    private var lastWallpaperCheck = -10_000L
     private var backingNotifications = false
 
-    @Volatile private var cachedWallpaper: Bitmap? = null
-    @Volatile private var cachedWallpaperId = Int.MIN_VALUE
-    @Volatile private var loadingWallpaper = false
-    @Volatile private var receiverRegistered = false
+    private var cachedWallpaper: Bitmap? = null
+    private var cachedWallpaperId = Int.MIN_VALUE
+    private var receiverRegistered = false
+
+    val isWallpaperReady: Boolean
+        get() = cachedWallpaper?.isRecycled == false
 
     val isVisible: Boolean
         get() = hostRef?.get()?.visibility == View.VISIBLE
@@ -210,9 +225,8 @@ internal class NotificationCoverSheetController {
         return host.rootView === view.rootView
     }
 
-    fun ensureAttached(panelView: ViewGroup, appContext: Context) {
+    private fun ensureAttached(panelView: ViewGroup, appContext: Context) {
         if (attachedParentRef?.get() === panelView && hostRef?.get()?.parent === panelView) {
-            refreshWallpaperIfNeeded(appContext)
             return
         }
         val context = panelView.context ?: appContext
@@ -346,18 +360,22 @@ internal class NotificationCoverSheetController {
 
         val screenHeight = if (host.height > 0) host.height else parent.resources.displayMetrics.heightPixels
         val density = parent.resources.displayMetrics.density
+        // Configure the RenderEffect while the view is still hidden so the first
+        // pull-down frame only has to reveal it.
+        updateBackgroundBlur(blurView, notifBlurPercent, density)
         val frame = CoverSheetMath.computeFrame(
             notifRatio = notifRatio,
             ctrlRatio = ctrlRatio,
             isSwitching = isSwitching,
             switchProgress = switchProgress,
             isKeyguard = isKeyguard,
-            enabled = enabled,
+            enabled = isWallpaperReady,
             screenHeight = screenHeight,
             maxCornerPx = 30f * density,
         )
 
         if (!frame.visible) {
+            if (!isWallpaperReady && notifRatio > 0f && !isKeyguard) refreshWallpaperIfNeeded(ctx)
             backingNotifications = false
             if (host.visibility != View.GONE) {
                 host.visibility = View.GONE
@@ -384,8 +402,6 @@ internal class NotificationCoverSheetController {
         rawView.translationY = frame.parallaxY
         blurView.translationY = frame.parallaxY
         rimView.updateRim(frame.revealHeight, frame.cornerRadius, frame.rimAlpha)
-
-        updateBackgroundBlur(blurView, notifBlurPercent, density)
     }
 
     private fun updateBackgroundBlur(blurView: ImageView, blurPercent: Int, density: Float) {
@@ -399,8 +415,9 @@ internal class NotificationCoverSheetController {
             return
         }
         if (blurView.visibility != View.VISIBLE) blurView.visibility = View.VISIBLE
-        if (lastAppliedBlurPercent == clamped) return
+        if (lastAppliedBlurPercent == clamped && density == lastBlurDensity) return
         lastAppliedBlurPercent = clamped
+        lastBlurDensity = density
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val radiusPx = (clamped / 100f) * 32f * density
             blurView.setRenderEffect(
@@ -429,32 +446,44 @@ internal class NotificationCoverSheetController {
         }
     }
 
-    fun refreshWallpaperIfNeeded(appContext: Context, force: Boolean = false) {
-        if (loadingWallpaper) return
-        val wm = runCatching { WallpaperManager.getInstance(appContext) }.getOrNull() ?: return
-        val lockId = runCatching { wm.getWallpaperId(WallpaperManager.FLAG_LOCK) }.getOrDefault(-1)
-        val sysId = runCatching { wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM) }.getOrDefault(-1)
-        val effectiveId = if (lockId > 0) lockId else sysId
-        if (!force && effectiveId == cachedWallpaperId && cachedWallpaper != null && cachedWallpaper?.isRecycled == false) {
+    // Calls arrive on the UI thread from the shade and wallpaper receiver.
+    // Query the service and decode on one worker, even when checking a cached image.
+    private fun refreshWallpaperIfNeeded(appContext: Context, force: Boolean = false) {
+        if (wallpaperRequestRunning) {
+            wallpaperChangedWhileLoading = wallpaperChangedWhileLoading || force
             return
         }
-        loadingWallpaper = true
+        val now = SystemClock.uptimeMillis()
+        if (!force && now - lastWallpaperCheck < 5_000) return
+        lastWallpaperCheck = now
+        wallpaperRequestRunning = true
+        val previousId = cachedWallpaperId
+        val hasWallpaper = isWallpaperReady
         io.execute {
-            try {
-                val bmp = loadLockscreenBitmap(appContext, wm)
-                if (bmp != null) {
-                    cachedWallpaper = bmp
-                    cachedWallpaperId = effectiveId
-                    android.util.Log.i("MonoIcon.Glass", "CoverSheet loaded wallpaper id=$effectiveId ${bmp.width}x${bmp.height}")
-                    main.post {
-                        rawViewRef?.get()?.setImageBitmap(bmp)
-                        blurViewRef?.get()?.setImageBitmap(bmp)
-                    }
-                } else {
-                    android.util.Log.w("MonoIcon.Glass", "CoverSheet failed to decode wallpaper lockId=$lockId sysId=$sysId")
+            val loaded = runCatching {
+                val wm = WallpaperManager.getInstance(appContext)
+                val lockId = wm.getWallpaperId(WallpaperManager.FLAG_LOCK)
+                val effectiveId = if (lockId > 0) lockId else wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM)
+                if (!force && hasWallpaper && effectiveId == previousId) return@runCatching null
+                loadLockscreenBitmap(appContext, wm)?.let { bitmap ->
+                    bitmap.prepareToDraw()
+                    effectiveId to bitmap
                 }
-            } finally {
-                loadingWallpaper = false
+            }.onFailure { android.util.Log.w("MonoIcon.Glass", "CoverSheet wallpaper load failed", it) }.getOrNull()
+            main.post {
+                wallpaperRequestRunning = false
+                loaded?.let { (id, bitmap) ->
+                    cachedWallpaperId = id
+                    cachedWallpaper = bitmap
+                    rawViewRef?.get()?.setImageBitmap(bitmap)
+                    blurViewRef?.get()?.setImageBitmap(bitmap)
+                    android.util.Log.i("MonoIcon.Glass", "CoverSheet ready id=$id size=${bitmap.width}x${bitmap.height}")
+                    runCatching { onWallpaperReady() }
+                }
+                if (wallpaperChangedWhileLoading) {
+                    wallpaperChangedWhileLoading = false
+                    refreshWallpaperIfNeeded(appContext, force = true)
+                }
             }
         }
     }
