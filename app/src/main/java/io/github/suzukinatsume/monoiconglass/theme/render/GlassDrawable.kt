@@ -104,7 +104,7 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                 val detailSize = (outputSize * 2).coerceIn(size, vectorSize)
                 // Only replace raw, untransformed vector coverage. Segmented artwork and
                 // reframed glyphs must keep their analyzed edges and optical bounds.
-                if (detailSize > size && framed.sparseSource && framed.coverage === mask.coverage &&
+                if (detailSize > size && !framed.relief && framed.sparseSource && framed.coverage === mask.coverage &&
                     framed.color === pixels && hasVector(layer) &&
                     pixels.indices.all { framed.coverage[it] == pixels[it] ushr 24 }) {
                     val high = read(layer, inset, detail = true)

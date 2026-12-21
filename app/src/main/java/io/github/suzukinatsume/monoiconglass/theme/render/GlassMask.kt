@@ -35,6 +35,7 @@ internal data class GlassMask(
     val shadedNeutral: Boolean = false,
     val darkGlyphOnColor: Boolean = false,
     val tintWhiteFromField: Boolean = false,
+    val relief: Boolean = false,
     val colorPrepared: Boolean = false,
 ) {
     // Choose one route for the entire image. In particular a neutral pixel in
@@ -61,7 +62,7 @@ internal data class GlassMask(
             return if (mode == GlassMode.COLOR_DARK && !colorPrepared) {
                 copy(
                     color = Exposure.forGraphite(color, coverage),
-                    field = Exposure.forDarkMapBackground(field, size),
+                    field = if (relief) field else Exposure.forDarkMapBackground(field, size),
                     colorPrepared = true,
                 )
             } else this
@@ -1153,7 +1154,7 @@ internal data class GlassMask(
                 accumulated >= visible * .80
             }
             val exposure = (197f / (upper * 16 + 12)).coerceIn(1f, 3.2f)
-            return GlassMask(
+            val result = GlassMask(
                 size = n, color = cleanColors, coverage = coverage, field = field,
                 coloredField = isColorBackplate,
                 darkField = darkField,
@@ -1173,6 +1174,7 @@ internal data class GlassMask(
                 darkGlyphOnColor = neutralBlackOnColor,
                 tintWhiteFromField = tintWhiteFromField,
             )
+            return SceneRelief.prepare(result, rawPixels, pixels, background)
         }
 
         /** True when dark neutral pixels are predominantly thin strokes/text rather than a thick solid dark body. */

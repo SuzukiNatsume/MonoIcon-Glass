@@ -138,7 +138,7 @@ internal object GlassTile {
                 source.fullBleed -> source.copy(color = Exposure.forDarkFullBleed(source.color, source.size, mapStyle = source.lightField), colorPrepared = true)
                 source.retainField && source.sparseSource && source.lightField -> source.copy(
                     color = Exposure.forGraphite(source.color, source.coverage),
-                    field = Exposure.forDarkMapBackground(source.field, source.size),
+                    field = if (source.relief) source.field else Exposure.forDarkMapBackground(source.field, source.size),
                     colorPrepared = true,
                 )
                 source.shadedNeutral -> source.copy(color = Exposure.forShadedDarkNeutral(source.color, source.coverage), colorPrepared = true)
@@ -169,7 +169,8 @@ internal object GlassTile {
         val batch = scratch.get()?.batch?.takeIf {
             it.mode == mode && width == height && width * 2 == it.side
         }
-        batch?.accelerate?.invoke(prepared)?.let { return it }
+        // Relief uses a packed depth field and filtered shadow not supported by the shader.
+        if (!prepared.relief) batch?.accelerate?.invoke(prepared)?.let { return it }
         val hi = Sampling.fit(prepared, 2 * min(width, height))
         val buffer = scratch.get()?.let {
             val count = width * height * 4
@@ -281,6 +282,7 @@ internal object GlassTile {
         val shift = max(1, n / 68)
         val step = max(1, n / 136)
         val weights = source.coverage
+        val blur = if (source.relief) SceneRelief.penumbra(weights, n) else null
         val texture = if (!opaque && source.darkField) shadowTexture(weights, n, step) else 0f
         val rim = if (opaque || source.fullBleed) null else Rim(weights, n)
         val colors = source.color
@@ -303,7 +305,21 @@ internal object GlassTile {
                     val i = sy * n + sx
                     val inner = rim?.interiorIndex(sx, sy) ?: i
                     val c = if (weights[inner] >= 245) colors[inner] else colors[i]
-                    if (opaque && source.retainField) {
+                    if (source.relief) {
+                        val f = source.field[i]
+                        val depth = f.r() / 255f
+                        val slope = (f.g() - 128) / 120f
+                        val fade = ((e - 1f) / 2f).coerceIn(0f, 1f)
+                        val tone = (depth + .38f * slope).coerceIn(-.3f, 1.3f)
+                        if (opaque) {
+                            val v = (24 + tone * 38).roundToInt()
+                            val b = ((f.b() - 128) * .32f).roundToInt()
+                            pixel = mix(pixel, rgb(v - b / 2, v + 4, v + 7 + b), fade)
+                        } else {
+                            val a = (tone - .45f) * if (mode == GlassMode.LIGHT) .40f else .34f
+                            pixel = over(pixel, if (a > 0) 0xe6f1ff else 0x080f1a, abs(a) * fade)
+                        }
+                    } else if (opaque && source.retainField) {
                         if (source.sparseSource && source.lightField) {
                             val rimFade = ((e - 1.0f) / 2.0f).coerceIn(0f, 1f)
                             pixel = mix(pixel, source.field[i], .94f * rimFade)
@@ -326,11 +342,13 @@ internal object GlassTile {
                         pixel = mix(pixel, blended, ((c ushr 24) / 255f) * rimFade)
                     }
                     val a = if (opaque && source.darkField) 0f else weights[i] / 255f
-                    val shadow = (at(sx, sy - shift) + at(sx - shift, sy - shift) +
+                    val shadow = if (blur != null) {
+                        if (sy >= shift) blur[i - shift * n] else 0f
+                    } else (at(sx, sy - shift) + at(sx - shift, sy - shift) +
                         at(sx + shift, sy - shift) + at(sx, sy - shift * 2)) / 1020f
                     if (shadow > 0 && a < 1 && !(opaque && source.darkField)) {
                         val shade = if (opaque && source.coloredField) source.field[i] else 0
-                        pixel = over(pixel, shade, shadow * (if (opaque) .12f else .38f) * (1 - a))
+                        pixel = over(pixel, shade, shadow * (if (opaque) .12f else if (source.relief) .27f else .38f) * (1 - a))
                     }
                     if (a > 0f) {
                         val above = at(sx, sy - step)
