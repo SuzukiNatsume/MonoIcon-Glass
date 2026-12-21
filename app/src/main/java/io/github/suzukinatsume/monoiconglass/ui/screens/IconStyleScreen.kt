@@ -66,7 +66,7 @@ private const val TAG = "MonoIcon.Settings"
 
 /**
  * Default source, appearance subpages, per-app settings and icon colours.
- * The shared top-bar power menu applies changes that require a scope restart.
+ * The shared Apply button becomes available after theme sync.
  */
 @Composable
 fun IconStyleScreen(
@@ -97,7 +97,6 @@ fun IconStyleScreen(
     var artworkRoundness by remember { mutableIntStateOf(ConfigManager.getGeneratedArtworkRoundnessPercentFromUi()) }
     var artworkFollowRoundness by remember { mutableStateOf(ConfigManager.getGeneratedArtworkFollowIconRoundnessFromUi()) }
     var colorEngine by remember { mutableStateOf(ConfigManager.getColorEngineIdFromUi()) }
-    var restartHint by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         val listener: (String?) -> Unit = {
@@ -165,7 +164,6 @@ fun IconStyleScreen(
                     tag = "default-icon-source",
                     onChange = { chain ->
                         sourceChain = chain
-                        restartHint = true
                         ConfigManager.setDefaultIconSourceChain(chain)
                     },
                 )
@@ -251,7 +249,6 @@ fun IconStyleScreen(
                         onSelectedIndexChange = { index ->
                             val id = engines[index].id
                             colorEngine = id
-                            restartHint = true
                             ConfigManager.setColorEngineId(id)
                             logi(TAG, "colorEngine=$id")
                         },
@@ -268,21 +265,12 @@ fun IconStyleScreen(
                     onSelectedIndexChange = { index ->
                         val id = variants[index].id
                         onVariantChange(id)
-                        restartHint = true
                         ConfigManager.setVariantId(id)
                         logi(TAG, "variant=$id")
                     },
                 )
             }
 
-            AnimatedIconSettingsContent(visible = restartHint) {
-                Text(
-                    text = strings.restartHint,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = PageSpacing.gutter),
-                )
-            }
         }
     }
 }

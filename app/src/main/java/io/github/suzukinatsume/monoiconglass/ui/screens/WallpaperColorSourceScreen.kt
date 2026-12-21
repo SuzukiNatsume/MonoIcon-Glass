@@ -50,7 +50,6 @@ internal fun WallpaperColorSourceScreen(
     val repositoryWallpaper by WallpaperSourceRepository.state.collectAsState()
     val wallpaper = wallpaperSnapshot ?: repositoryWallpaper
     val selectedMode by ConfigManager.wallpaperColorMode.collectAsState()
-    var restartHint by rememberSaveable { mutableStateOf(false) }
 
     KernelLazyPage(
         title = labels.title,
@@ -112,22 +111,11 @@ internal fun WallpaperColorSourceScreen(
                         onClick = {
                             if (!isSelected) {
                                 ConfigManager.setWallpaperColorMode(mode)
-                                restartHint = true
                             }
                         },
                         endActions = { RadioButton(selected = isSelected, onClick = null) },
                     )
                 }
-            }
-        }
-        item {
-            AnimatedIconSettingsContent(visible = restartHint) {
-                Text(
-                    text = strings.restartHint,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.padding(PageSpacing.gutter),
-                )
             }
         }
     }

@@ -60,7 +60,6 @@ fun IconStyleParameterScreen(parameter: IconStyleParameter, onBack: () -> Unit) 
     var variant by remember { mutableStateOf(ConfigManager.getVariantIdFromUi()) }
     var dragging by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
-    var restartHint by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     DisposableEffect(parameter) {
         val listener: (String?) -> Unit = { key ->
@@ -152,7 +151,6 @@ fun IconStyleParameterScreen(parameter: IconStyleParameter, onBack: () -> Unit) 
                             IconStyleParameter.BORDER -> ConfigManager.setGeneratedIconBorderRatio(border / 100f)
                             IconStyleParameter.ARTWORK_ROUNDNESS -> ConfigManager.setGeneratedArtworkRoundnessPercent(artworkRoundness)
                         }
-                        restartHint = true
                     },
                 )
                 if (parameter == IconStyleParameter.ROUNDNESS) {
@@ -165,17 +163,9 @@ fun IconStyleParameterScreen(parameter: IconStyleParameter, onBack: () -> Unit) 
                         onCheckedChange = {
                             artworkFollowRoundness = it
                             ConfigManager.setGeneratedArtworkFollowIconRoundness(it)
-                            restartHint = true
                         },
                     )
                 }
-            }
-        }
-        item {
-            AnimatedIconSettingsContent(visible = restartHint) {
-                Text(strings.restartHint, style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.padding(PageSpacing.gutter))
             }
         }
     }

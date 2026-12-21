@@ -20,7 +20,10 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveResult
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveStatus
 import io.github.suzukinatsume.monoiconglass.theme.mask.PerfectIcons
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
-import io.github.suzukinatsume.monoiconglass.ui.restartScopedApps
+import io.github.suzukinatsume.monoiconglass.ui.restartSystemUi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
@@ -45,7 +48,25 @@ internal object HyperOs4ThemeSync {
     private const val APPLIED_PERFECT_ICONS = "appliedPerfectIcons"
     private const val PREFS = "hyperos4-theme-sync"
     private const val PENDING_ICON_REFRESH = "pendingIconRefresh"
-    private const val PENDING_SYSTEM_UI_RESTART = "pendingSystemUiRestart"
+    private const val APPLY_PHASE = "applyPhase"
+    private val gate = IconApplyGate()
+    val applyState = gate.state
+    private val applyScope = CoroutineScope(Dispatchers.IO)
+
+    fun applyPrepared(ticket: ApplyState, onResult: (Boolean) -> Unit) {
+        if (!gate.claim(ticket)) return
+        applyScope.launch {
+            val success = synchronized(transactionLock) {
+                if (applyState.value != ticket.copy(phase = ApplyPhase.APPLYING)) return@launch
+                restartSystemUi().also {
+                    if (it) lastSwitchAt = android.os.SystemClock.elapsedRealtime()
+                    gate.finish(ticket, it)
+                }
+            }
+            Handler(Looper.getMainLooper()).post { onResult(success) }
+        }
+    }
+
     private const val JOB = 0x4d495448
     private val mutableStatus = MutableStateFlow("waiting")
     private val mutableConflict = MutableStateFlow(false)
@@ -58,6 +79,10 @@ internal object HyperOs4ThemeSync {
     fun init(app: Context) {
         if (!HyperOs4Environment.isSupported(app)) return
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit { remove("pendingSystemUiRestart") }
+        gate.restore(prefs.getString(APPLY_PHASE, null)) { phase ->
+            prefs.edit { putString(APPLY_PHASE, phase.name) }
+        }
         mutableStatus.value = prefs.getString("status", "waiting") ?: "waiting"
         mutableConflict.value = prefs.getBoolean("conflict", false)
         mutableRecoverable.value = prefs.getBoolean("recoverable", false)
@@ -65,9 +90,7 @@ internal object HyperOs4ThemeSync {
             val moduleSwitch = key == "enabled"
             if (key != "ui_language" && key != "notification_icons" &&
                 (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
-                val schemeChanged = key == ConfigManager.KEY_ICON_SCHEME || key == ConfigManager.KEY_GLASS
                 enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE,
-                    restartSystemUi = moduleSwitch || (schemeChanged && ConfigManager.isEnabledFromUi()),
                     foreground = key != null)
             }
         }
@@ -102,30 +125,29 @@ internal object HyperOs4ThemeSync {
     }
 
     fun acceptCurrentTheme(context: Context) {
-        if (conflict.value) enqueue(context, ADOPT)
+        if (conflict.value) enqueue(context, ADOPT, foreground = true)
     }
 
     fun recoverOriginal(context: Context) {
-        if (canRecoverOriginal.value) enqueue(context, RECOVER)
+        if (canRecoverOriginal.value) enqueue(context, RECOVER, foreground = true)
     }
 
     fun requestIconRefresh(context: Context): Boolean =
         HyperOs4Environment.isSupported(context) && ConfigManager.isEnabledFromUi() &&
             ConfigManager.xposedService() != null && (!conflict.value || ConfigManager.forceIconSync()) &&
-            enqueue(context, REFRESH_ICONS, restartSystemUi = true, foreground = true)
+            enqueue(context, REFRESH_ICONS, foreground = true)
 
     fun enqueue(
         context: Context,
         reason: String,
         packageName: String? = null,
         validationResult: String? = null,
-        restartSystemUi: Boolean = false,
         foreground: Boolean = false,
     ): Boolean {
         return try {
-            if (reason == REFRESH_ICONS || restartSystemUi) {
+            if (reason == REFRESH_ICONS || foreground) {
                 recordRefreshActions(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE),
-                    refresh = reason == REFRESH_ICONS, restart = restartSystemUi)
+                    refresh = reason == REFRESH_ICONS, prepare = foreground)
             }
             val intent = Intent(reason).putExtra("package", packageName).putExtra(VALIDATION_RESULT, validationResult)
             if (foreground) {
@@ -222,20 +244,9 @@ internal object HyperOs4ThemeSync {
     }
 
     @Synchronized
-    private fun recordRefreshActions(prefs: SharedPreferences, refresh: Boolean, restart: Boolean) {
-        // Retain user actions across retries. Wallpaper and SystemUI startup events never request a restart.
-        val request = UUID.randomUUID().toString()
-        prefs.save {
-            if (refresh) putString(PENDING_ICON_REFRESH, request)
-            if (restart) putString(PENDING_SYSTEM_UI_RESTART, request)
-        }
-    }
-
-    @Synchronized
-    private fun takeSystemUiRestart(prefs: SharedPreferences, request: String?): Boolean {
-        if (request == null || prefs.getString(PENDING_SYSTEM_UI_RESTART, null) != request) return false
-        prefs.save { remove(PENDING_SYSTEM_UI_RESTART) }
-        return true
+    private fun recordRefreshActions(prefs: SharedPreferences, refresh: Boolean, prepare: Boolean) {
+        if (refresh) prefs.save { putString(PENDING_ICON_REFRESH, UUID.randomUUID().toString()) }
+        if (prepare) gate.prepare()
     }
 
     @Synchronized
@@ -254,17 +265,20 @@ internal object HyperOs4ThemeSync {
     }
 
     // Never serialize on this object's monitor: the UI needs it to record new
-    // restart/refresh tokens even while the previous transaction is running.
+    // apply/refresh requests even while the previous transaction is running.
     private val transactionLock = Any()
     private var lastSwitchAt: Long? = null
 
     fun run(context: Context, intents: List<Intent>, active: () -> Boolean): Boolean =
         synchronized(transactionLock) {
             if (!active()) return false
-            ThemeArchiveInstaller.withSession(context) { sync(context, intents, active) }
+            val ticket = applyState.value
+            ThemeArchiveInstaller.withSession(context) { sync(context, intents, active, ticket) }.also {
+                if (active() && (!it || conflict.value)) gate.complete(ticket, false)
+            }
         }
 
-    private fun sync(context: Context, intents: List<Intent>, active: () -> Boolean): Boolean {
+    private fun sync(context: Context, intents: List<Intent>, active: () -> Boolean, ticket: ApplyState): Boolean {
         var stage = ThemeSyncStage.CHECK_ARCHIVE
         fun <T> at(nextStage: ThemeSyncStage, action: () -> T): T {
             stage = nextStage
@@ -279,14 +293,14 @@ internal object HyperOs4ThemeSync {
             val requests = intents.mapNotNull { it.action }.toSet()
             android.util.Log.i("SukaSync", "requests=$requests")
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val pendingApply = ticket.phase == ApplyPhase.PREPARING || ticket.phase == ApplyPhase.FAILED
             val pendingRefresh = prefs.getString(PENDING_ICON_REFRESH, null)
             val forceRefresh = pendingRefresh != null
-            val pendingRestart = prefs.getString(PENDING_SYSTEM_UI_RESTART, null)
             val original = ConfigManager.iconSchemeFromUi() == IconScheme.LIQUID_GLASS &&
                 ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL
             // A completed restore needs no more work for routine observer events.
             // Always inspect explicit recovery, validation, integrity and retry events.
-            val settled = pendingRestart == null && !forceRefresh && !needsReconcile(context)
+            val settled = !pendingApply && !forceRefresh && !needsReconcile(context)
             val recentSwitch = lastSwitchAt?.let { android.os.SystemClock.elapsedRealtime() - it in 0..15000L } == true
             if (original && settled && prefs.getBoolean("restored", false) &&
                 prefs.getString("status", null) == "inactive" && !prefs.contains("signature") &&
@@ -303,14 +317,8 @@ internal object HyperOs4ThemeSync {
             if (!active()) return false
             fun publishCompletion(state: String) {
                 if (!active()) return
-                val restart = takeSystemUiRestart(prefs, pendingRestart)
-                if (restart && !restartScopedApps(context, listOf("com.android.systemui"), automatic = true)) {
-                    report(context, "refresh", ThemeSyncStage.RESTART_SYSTEM_UI,
-                        "The icon theme was saved. Android could not restart System UI.")
-                } else {
-                    if (restart) lastSwitchAt = android.os.SystemClock.elapsedRealtime()
-                    report(context, state)
-                }
+                report(context, state)
+                gate.complete(ticket, true)
             }
             val checkIconMode = forceRefresh || MODULE_SWITCH in requests || CHECK in requests
             fun shouldReconcileIconMode() =
@@ -431,7 +439,7 @@ internal object HyperOs4ThemeSync {
             if (!updateArchive && LARGE !in requests) {
                 if (shouldReconcileIconMode() && !reconcileIconMode()) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) { finishIconRefresh(prefs, pendingRefresh) }
-                if (pendingRestart != null) publishCompletion("active")
+                if (pendingApply) publishCompletion("active")
                 return true
             }
             if (!active()) return false

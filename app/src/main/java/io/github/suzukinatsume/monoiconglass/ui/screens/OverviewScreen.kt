@@ -105,7 +105,6 @@ fun OverviewScreen(
     var status by remember { mutableStateOf(XposedState.UNAVAILABLE) }
     var enabled by remember { mutableStateOf(ConfigManager.isEnabledFromUi()) }
     var switching by remember { mutableStateOf(false) }
-    var restartHint by rememberSaveable { mutableStateOf(false) }
     val language = strings.uiLanguage
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
@@ -164,7 +163,6 @@ fun OverviewScreen(
                     scope.launch {
                         try {
                             withContext(Dispatchers.IO) { ConfigManager.setEnabled(value) }
-                            restartHint = true
                             logi("MonoIcon.Home", "master switch=$value")
                         } finally {
                             enabled = ConfigManager.isEnabledFromUi()
@@ -172,16 +170,6 @@ fun OverviewScreen(
                         }
                     }
                 },
-            )
-            if (restartHint) Text(
-                text = language.pick(
-                    "桌面主题图标将自动同步。如果通知图标未更新，请重启系统界面。",
-                    "ランチャーのテーマアイコンは自動的に同期されます。通知アイコンが更新されない場合は、System UI を再起動してください。",
-                    "Launcher theme icons sync automatically. Restart System UI if notification icons have not updated.",
-                ),
-                style = MiuixTheme.textStyles.footnote1,
-                color = colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
             )
             if (themeArchiveAvailable) {
                 LauncherIconRefreshPreference(enabled, switching, labels)

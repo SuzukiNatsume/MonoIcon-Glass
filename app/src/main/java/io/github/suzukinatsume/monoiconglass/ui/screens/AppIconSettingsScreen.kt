@@ -74,7 +74,6 @@ fun AppIconSettingsScreen(
     var variant by remember { mutableStateOf(ConfigManager.getVariantIdFromUi()) }
     var dragging by remember(app.packageName) { mutableStateOf<IconStyleParameter?>(null) }
     var revision by remember(app.packageName) { mutableIntStateOf(0) }
-    var restartHint by rememberSaveable(app.packageName) { mutableStateOf(false) }
     val effective = overrides.resolve(defaults)
     val perfectRevision = rememberPerfectIconsRevision(effective.sourceChain, app.packageName)
     // A -> B -> A is a new load, even if A had previously supported a border.
@@ -89,7 +88,6 @@ fun AppIconSettingsScreen(
     fun save(value: AppIconOverrides) {
         overrides = value.normalized()
         ConfigManager.setAppIconOverrides(app.packageName, overrides)
-        restartHint = true
     }
 
     DisposableEffect(app.packageName, app.identity) {
@@ -337,13 +335,6 @@ fun AppIconSettingsScreen(
                         modifier = Modifier.fillMaxWidth().padding(12.dp).testTag("app-icon-reset-${app.packageName}"),
                     )
                 }
-            }
-        }
-        item(key = "app-restart-hint") {
-            AnimatedIconSettingsContent(visible = restartHint) {
-                Text(strings.restartHint, style = MiuixTheme.textStyles.footnote1,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = PageSpacing.gutter).padding(bottom = 12.dp))
             }
         }
     }
