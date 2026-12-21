@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationGlassTest {
+    @Test fun importsPanelOpticsWithoutReplacingFloatingGeometry() {
+        val floating = FloatArray(42) { it.toFloat() }
+        val panel = FloatArray(42) { it / 100f }
+        val aligned = NotificationGlass.alignMaterial(floating, panel)
+        for (slot in aligned.indices) {
+            val optics = slot in 0..18 || slot == 20 || slot in 23..36
+            assertEquals(if (optics) panel[slot] else floating[slot], aligned[slot], 0f)
+        }
+        assertSame(floating, NotificationGlass.alignMaterial(floating, FloatArray(41)))
+    }
+
     @Test fun passTextureScaleStaysDefaultAtNonNegativeAndRisesWithClarity() {
         assertEquals(0.25f, NotificationGlass.passTextureScale(0), 1e-4f)
         assertEquals(0.25f, NotificationGlass.passTextureScale(50), 1e-4f)

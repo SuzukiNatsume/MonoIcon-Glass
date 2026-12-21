@@ -59,6 +59,17 @@ internal object NotificationGlass {
         return base + (1f - base) * tint
     }
 
+    /** Transfer optics while retaining the receiving view's bevel dimensions and offsets. */
+    fun alignMaterial(profile: FloatArray, panel: FloatArray): FloatArray {
+        if (profile.size != 42 || panel.size != 42 || panel.any { !it.isFinite() } ||
+            panel[ALPHA] !in 0f..1f) return profile
+        return profile.copyOf().also {
+            panel.copyInto(it, endIndex = SHAPE_EDGE_PX)
+            it[SHAPE_EDGE_POW] = panel[SHAPE_EDGE_POW]
+            panel.copyInto(it, destinationOffset = REFLECTION_LIGHTEN, startIndex = REFLECTION_LIGHTEN, endIndex = 37)
+        }
+    }
+
     fun adjust(
         profile: FloatArray,
         percent: Int,
@@ -175,6 +186,17 @@ internal object NotificationGlassHook {
     private val local = java.util.WeakHashMap<View, LocalState>()
     private val sharedContainers = java.util.WeakHashMap<View, LocalState>()
     private val bypassedBlendViews = java.util.WeakHashMap<View, Boolean>()
+    private val floatingBackgroundRadii = java.util.WeakHashMap<View, Int>()
+    private val headsUpCards = java.util.WeakHashMap<View, Boolean>()
+    private val compactVolumeCards = java.util.WeakHashMap<View, Boolean>()
+
+    private fun isCompactVolumeCard(view: View): Boolean = compactVolumeCards.getOrPut(view) {
+        view.id != View.NO_ID && runCatching {
+            view.resources.getResourceEntryName(view.id) in compactVolumeGlassIds
+        }.getOrDefault(false)
+    }
+
+    private val compactVolumeGlassIds = setOf("volume_column_slider", "volume_column_slider_bg_glass")
     private val attachWatched = java.util.WeakHashMap<View, Boolean>()
     private var applying = false
 
@@ -394,10 +416,12 @@ internal object NotificationGlassHook {
             if (applying || view in shadeViews || view in sharedContainers) return
             val kind = panelKind(view) ?: return
             val tint = tintFor(kind)
-            val bgBlur = backgroundBlurFor(kind)
+            val compactVolume = kind == PanelKind.VOLUME && isCompactVolumeCard(view)
+            val headsUp = view in headsUpCards
+            val bgBlur = if (compactVolume) ctrlBlur else backgroundBlurFor(kind)
             val useCoverSheet = active && kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
             val clearMode = active && tint < 0
-            val enable = clearMode || useCoverSheet || (active && kind != PanelKind.VOLUME && bgBlur < 100)
+            val enable = clearMode || useCoverSheet || (active && (kind != PanelKind.VOLUME || compactVolume) && bgBlur < 100)
             if (active && !view.isAttachedToWindow &&
                 (enable || (kind == PanelKind.NOTIFICATION && lockscreenBackdrop && !lastIsKeyguard)) &&
                 attachWatched.put(view, true) == null) {
@@ -416,6 +440,25 @@ internal object NotificationGlassHook {
                 val state = local.getOrPut(view) { captureState(view) }
                 val target = NotificationGlass.radius((18 * view.resources.displayMetrics.density).roundToInt(), tint)
                 val r = if (enable) target else state.radius
+
+                if (headsUp || compactVolume) {
+                    // Floating windows sample their own backdrop. Keep the OEM capture
+                    // mode and adjust the two radii without borrowing a shade container.
+                    val baseRadius = floatingBackgroundRadii[view] ?: state.radius
+                    val localRadius = if (enable) target else baseRadius
+                    setGlass.invoke(view, localRadius, localRadius)
+                    if (state.mode > 0 || state.pass) {
+                        setRadius.invoke(view, if (enable) {
+                            NotificationGlass.radius(baseRadius, bgBlur - 100, shade = true)
+                        } else baseRadius)
+                        setBlurTypeIfChanged(view, if (clearMode) 2 else state.blurType)
+                        setPassScaleIfChanged(view, if (clearMode) {
+                            NotificationGlass.passTextureScale(tint)
+                        } else state.passScale)
+                    }
+                    if (!enable) local.remove(view)
+                    return
+                }
 
                 if (kind == PanelKind.VOLUME) {
                     // VolumePanelDialogController has no full-screen BlurProviderView behind it.
@@ -506,7 +549,7 @@ internal object NotificationGlassHook {
         lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingNotifications
 
     private fun isCoverSheetActiveFor(view: View): Boolean =
-        lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingView(view)
+        view !in headsUpCards && lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingView(view)
 
     private fun tintFor(kind: PanelKind): Int = when (kind) {
         PanelKind.NOTIFICATION -> notifTint
@@ -683,7 +726,71 @@ internal object NotificationGlassHook {
             )
     }
 
+    private val controlCenterMaterials = java.util.WeakHashMap<ClassLoader, FloatArray>()
+    private val notificationMaterials = java.util.WeakHashMap<android.content.res.Resources, FloatArray>()
+
+    private fun panelMaterial(view: View, kind: PanelKind): FloatArray? = runCatching {
+        when {
+            view in headsUpCards -> notificationMaterials.getOrPut(view.resources) {
+                val resources = view.resources
+                val id = resources.getIdentifier("notification_glass_params_normal", "array", "com.android.systemui")
+                val values = resources.obtainTypedArray(id)
+                try {
+                    FloatArray(values.length()) { values.getFloat(it, Float.NaN) }
+                } finally {
+                    values.recycle()
+                }
+            }
+            kind == PanelKind.VOLUME && isCompactVolumeCard(view) -> {
+                val loader = view.context.classLoader
+                controlCenterMaterials.getOrPut(loader) {
+                    val style = loader.loadClass("miui.systemui.util.MiBackgroundStyle")
+                    val instance = style.getField("INSTANCE").get(null)
+                    val token = style.getMethod("getDEFAULT_GLASS_TOKEN").invoke(instance)
+                    (token.javaClass.getMethod("getToBionicsParams").invoke(token) as FloatArray).copyOf()
+                }
+            }
+            else -> null
+        }
+    }.getOrNull()
+
+    private fun installHeadsUpTracking(api: XposedInterface, loader: ClassLoader) {
+        val row = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")
+        val injector = row.getMethod("getInjector")
+        val background = injector.returnType.getMethod("getBackgroundNormal")
+        for (name in listOf("HeadsUpNotificationGlassEffect", "HeadsUpNotificationGlassDarkEffect")) {
+            runCatching {
+                val effect = loader.loadClass("com.android.systemui.statusbar.notification.style.vieweffect.$name")
+                val apply = effect.getDeclaredMethod("apply", Any::class.java, Context::class.java)
+                val clear = effect.getDeclaredMethod("clear", Any::class.java)
+
+                fun card(target: Any?): View? = runCatching {
+                    background.invoke(injector.invoke(target)) as? View
+                }.getOrNull()
+
+                HookRegistry.intercept(api, apply) { chain ->
+                    val view = if (main.looper.isCurrentThread) card(chain.getArg(0)) else null
+                    if (view != null && view !in headsUpCards) {
+                        runCatching { cardBlur?.apply(view, false) }
+                        headsUpCards[view] = true
+                    }
+                    chain.proceed()
+                }
+                HookRegistry.intercept(api, clear) { chain ->
+                    val view = if (main.looper.isCurrentThread) card(chain.getArg(0)) else null
+                    if (view != null && view in headsUpCards) {
+                        runCatching { cardBlur?.apply(view, false) }
+                        headsUpCards.remove(view)
+                        floatingBackgroundRadii.remove(view)
+                    }
+                    chain.proceed()
+                }
+            }
+        }
+    }
+
     fun install(api: XposedInterface, loader: ClassLoader) {
+        runCatching { installHeadsUpTracking(api, loader) }
         refreshSettings()
         setBgBlurRadiusMethod = runCatching {
             View::class.java.getDeclaredMethod("setMiBackgroundBlurRadius", Integer.TYPE)
@@ -704,8 +811,9 @@ internal object NotificationGlassHook {
             if (originals[view] !== profile) originals[view] = profile.copyOf()
             val next = runCatching {
                 val active = ConfigManager.isEnabled()
+                val material = if (active) panelMaterial(view, kind) else null
                 NotificationGlass.adjust(
-                    profile = profile,
+                    profile = material?.let { NotificationGlass.alignMaterial(profile, it) } ?: profile,
                     percent = tintFor(kind),
                     dark = android.content.res.Resources.getSystem().configuration.isNightModeActive,
                     softenEdge = active,
@@ -866,7 +974,7 @@ internal object NotificationGlassHook {
                 // Always allow ROM to detach container (null) during close/fade-out transitions.
                 if (chain.getArg(0) == null) return@intercept chain.proceed()
                 val kind = panelKind(view) ?: return@intercept chain.proceed()
-                if (kind == PanelKind.VOLUME) return@intercept chain.proceed()
+                if (kind == PanelKind.VOLUME || view in headsUpCards) return@intercept chain.proceed()
                 val useCoverSheet = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
                 if (!useCoverSheet && tintFor(kind) >= 0 && backgroundBlurFor(kind) >= 100) {
                     return@intercept chain.proceed()
@@ -939,14 +1047,25 @@ internal object NotificationGlassHook {
                 )
             }
 
-            val kind = if (view in originals || view in radii) panelKind(view) else panelKind(view)
+            val kind = panelKind(view)
             if (kind == null) return@intercept chain.proceed()
 
             val base = IntArray(count) { chain.getArg(it) as Int }
             radii[view] = base
             val tint = tintFor(kind)
-            if (kind == PanelKind.VOLUME && view !in originals && count == 1) {
+            if (kind == PanelKind.VOLUME && !isCompactVolumeCard(view) && view !in originals && count == 1) {
                 runCatching { cardBlur?.applyVolumeBackdrop(view) }
+            }
+            val floatingBlur = when {
+                view in headsUpCards -> notifBlur
+                kind == PanelKind.VOLUME && isCompactVolumeCard(view) -> ctrlBlur
+                else -> null
+            }
+            if (count == 1 && floatingBlur != null) {
+                floatingBackgroundRadii[view] = base[0]
+                val radius = NotificationGlass.radius(base[0], floatingBlur - 100, shade = true)
+                return@intercept if (radius == base[0]) chain.proceed()
+                    else chain.proceed(arrayOf<Any?>(radius))
             }
             val useCover = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
             // MiGlass cards use setMiGlassBlurRadius exclusively; zero out redundant
@@ -988,6 +1107,7 @@ internal object NotificationGlassHook {
             name == "com.android.systemui.shade.NotificationPanelView"
 
     private fun panelKind(view: View): PanelKind? {
+        if (view in headsUpCards) return PanelKind.NOTIFICATION
         var node: View? = view
         while (node != null) {
             panelKindForClass(node.javaClass.name)?.let { return it }
