@@ -387,7 +387,6 @@ internal object NotificationGlassHook {
                     blends.getDeclaredField(name).apply { isAccessible = true }.get(instance)
                 }.getOrNull()
             val whiteTokens = activeWhiteTokenNames.mapNotNull(::token)
-            val mainProgressTokens = mainProgressBlendTokenNames.mapNotNull(::token)
             if (whiteTokens.isEmpty()) return@runCatching
 
             val tokenType = loader.loadClass("miuix.theme.token.ColorBlendToken")
@@ -617,10 +616,13 @@ internal object NotificationGlassHook {
 
                 val surface = managedViews[view]
                 if (surface == null) {
-                    if (chain.getArg(0) == null &&
-                        pipeline.insideSharedControlCenter(view)) {
+                    if (chain.getArg(0) == null && !view.isAttachedToWindow) {
+                        pipeline.watchBlendAttachment(view)
+                    }
+                    if (chain.getArg(0) == null && pipeline.insideSharedControlCenter(view)) {
                         val stockShade = backdrop.combinedShadeContainer()
                         if (stockShade != null && view !in backdrop.shadeViews && !pipeline.isSharedContainer(view)) {
+                            pipeline.watchBlendAttachment(view)
                             pipeline.bypassedBlendViews[view] = true
                             return@intercept chain.proceed(arrayOf<Any?>(stockShade))
                         }

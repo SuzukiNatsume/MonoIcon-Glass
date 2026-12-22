@@ -89,6 +89,25 @@ internal class GlassBlurPipeline(
     private val attachWatched = java.util.WeakHashMap<View, Boolean>()
     internal val bypassedBlendViews = java.util.WeakHashMap<View, Boolean>()
 
+    // RecyclerView binds blend modes before a new row has a parent. Resolve ownership
+    // only after attachment, when the actual shared ancestor and native source are known.
+    private val pendingBlends = java.util.WeakHashMap<View, Boolean>()
+    private val resolveBlendOnAttach = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            if (!insideSharedControlCenter(v)) {
+                v.removeOnAttachStateChangeListener(this)
+                pendingBlends.remove(v)
+                return
+            }
+            runCatching { ensureBlendViewBypassesSharedContainer(v) }
+        }
+        override fun onViewDetachedFromWindow(v: View) = Unit
+    }
+
+    fun watchBlendAttachment(view: View) {
+        if (pendingBlends.put(view, true) == null) view.addOnAttachStateChangeListener(resolveBlendOnAttach)
+    }
+
     fun isSharedContainer(view: View): Boolean = view in sharedContainers
 
     fun insideSharedControlCenter(view: View): Boolean =
@@ -139,10 +158,15 @@ internal class GlassBlurPipeline(
     fun ensureBlendViewBypassesSharedContainer(view: View) {
         val choose = chooseContainer ?: return
         if (applying || isShadeView(view) || view in sharedContainers || isManagedView(view)) return
+        if (!view.isAttachedToWindow) {
+            watchBlendAttachment(view)
+            return
+        }
         if (!insideSharedControlCenter(view)) return
         val stockShade = combinedShadeContainer() ?: return
         val vbm = runCatching { getViewBlurMode?.invoke(view) as? Int }.getOrNull() ?: 0
         if (vbm <= 0) return
+        watchBlendAttachment(view)
         // Only redirect implicit sampling. Respect explicit native blur sources.
         val getter = getContainer ?: return
         if (runCatching { getter.invoke(view) }.getOrElse { return } != null) return
@@ -164,6 +188,7 @@ internal class GlassBlurPipeline(
             if (v !== root && !isShadeView(v) && !isManagedView(v)) {
                 val vbm = runCatching { getViewBlurMode?.invoke(v) as? Int }.getOrNull() ?: 0
                 if (vbm > 0) runCatching {
+                    watchBlendAttachment(v)
                     if (getter.invoke(v) == null) {
                         choose.invoke(v, stockShade)
                         bypassedBlendViews[v] = true
@@ -180,12 +205,13 @@ internal class GlassBlurPipeline(
     private fun restoreBypassedProgressViews() {
         val choose = chooseContainer ?: return
         bypassedBlendViews.keys.toList().forEach { v ->
+            if (insideSharedControlCenter(v)) return@forEach
+            bypassedBlendViews.remove(v)
             runCatching {
                 val stock = combinedShadeContainer()
                 if (stock != null && getContainer?.invoke(v) === stock) choose.invoke(v, null)
             }
         }
-        bypassedBlendViews.clear()
     }
 
     private fun configureSharedContainer(
