@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  *   `.frro` [FabricatedOverlay]s via `OverlayManagerTransaction` (zero LSPosed scope expansion,
  *   persists across reboots, cleanly unregistered on [SystemAccent.BLUE] or restore).
  * - For AOSP / Google Material You apps: writes `Settings.Secure.theme_customization_overlay_packages`
- *   with a preset palette matching the chosen [SystemAccent] (using `SPRITZ` neutral grey for Graphite),
+ *   with a preset palette matching the chosen [SystemAccent] (using `MONOCHROMATIC` neutral grey for Graphite),
  *   backing up the original value so restore leaves zero traces.
  */
 internal object RootSystemAccent {

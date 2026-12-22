@@ -2,7 +2,10 @@
 // Source revision: 2fe188310309bd7a7c9b5a80beed6f14469c6cd2.
 package io.github.suzukinatsume.monoiconglass.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.SharedPreferences
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
+import io.github.suzukinatsume.monoiconglass.config.GlassRefractionLab
 import io.github.suzukinatsume.monoiconglass.config.IconTint
 import io.github.suzukinatsume.monoiconglass.config.SystemAccent
 import io.github.suzukinatsume.monoiconglass.hook.AccentSyncService
@@ -89,6 +94,7 @@ fun IconStyleScreen(
     var lockscreenBackdrop by remember { mutableStateOf(ConfigManager.notificationLockscreenBackdrop()) }
     var ctrlBlur by remember { mutableIntStateOf(ConfigManager.controlCenterBlur()) }
     var ctrlTint by remember { mutableIntStateOf(ConfigManager.controlCenterTint()) }
+    var refractLab by remember { mutableStateOf(ConfigManager.refractLabSnapshotFromUi()) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         val listener: (String?) -> Unit = {
@@ -99,6 +105,7 @@ fun IconStyleScreen(
                 lockscreenBackdrop = ConfigManager.notificationLockscreenBackdrop()
                 ctrlBlur = ConfigManager.controlCenterBlur()
                 ctrlTint = ConfigManager.controlCenterTint()
+                refractLab = ConfigManager.refractLabSnapshotFromUi()
             }
         }
         ConfigManager.addOnConfigChangedListener(listener)
@@ -186,9 +193,64 @@ fun IconStyleScreen(
             }
 
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
+                OverlayDropdownPreference(
+                    title = label("玻璃预设", "ガラスプリセット", "Glass preset"),
+                    items = listOf("iOS 27 Preset", "HyperOS 4 Preset", label("无预设 · 手动", "プリセットなし・手動", "No preset · Manual")),
+                    selectedIndex = refractLab.profile.ordinal,
+                    startAction = { IconStylePreferenceIcon(Icons.Rounded.Tune) },
+                    modifier = Modifier.testTag("glass-preset"),
+                    onSelectedIndexChange = { index ->
+                        ConfigManager.setGlassProfile(GlassRefractionLab.Profile.entries[index])
+                        refractLab = ConfigManager.refractLabSnapshotFromUi()
+                    },
+                )
+                if (refractLab.profile == GlassRefractionLab.Profile.MANUAL) {
+                    TextButton(
+                        text = label("复制当前参数", "パラメータをコピー", "Copy values"),
+                        onClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("SukaIcon glass parameters", refractLab.formatForClipboard()))
+                            Toast.makeText(
+                                context,
+                                label("已复制玻璃参数", "ガラスパラメータをコピーしました", "Copied glass parameters"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("refract-lab-copy"),
+                    )
+                    var currentSection: GlassRefractionLab.Section? = null
+                    for (param in GlassRefractionLab.params) {
+                        if (param.section != currentSection) {
+                            currentSection = param.section
+                            Text(
+                                text = if (language == UiLanguage.CHINESE) param.section.titleZh else param.section.titleEn,
+                                style = MiuixTheme.textStyles.footnote1,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                            )
+                        }
+                        RefractionParamSlider(
+                            param = param,
+                            value = refractLab.values[param.id] ?: param.defaultInt,
+                            language = language,
+                            enabled = true,
+                            onValueChange = { next ->
+                                refractLab = refractLab.copy(values = refractLab.values + (param.id to next))
+                            },
+                            onValueChangeFinished = {
+                                ConfigManager.setRefractLabInt(param, refractLab.values[param.id] ?: param.defaultInt)
+                            },
+                        )
+                    }
+                }
+            }
+
+            Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
                 NotificationTintPreview(
-                    notifTint,
+                    if (refractLab.supportsPanelAdjustments) notifTint else 0,
                     notifBlur,
+                    refractLab.glassBlurPercent,
                     label("通知中心", "通知センター", "Notifications"),
                     (wallpaperSnapshot ?: repositoryWallpaper).bitmap,
                 )
@@ -218,6 +280,7 @@ fun IconStyleScreen(
                     endLabel = label("着色", "色付き", "Tinted"),
                     tag = "notification-glass-tint",
                     onValueChange = { notifTint = it },
+                    enabled = refractLab.supportsPanelAdjustments,
                     onValueChangeFinished = { ConfigManager.setNotificationTint(notifTint) },
                 )
                 IconStyleSlider(
@@ -235,8 +298,9 @@ fun IconStyleScreen(
 
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
                 NotificationTintPreview(
-                    ctrlTint,
+                    if (refractLab.supportsPanelAdjustments) ctrlTint else 0,
                     ctrlBlur,
+                    refractLab.glassBlurPercent,
                     label("控制中心", "コントロールセンター", "Control Center"),
                     (wallpaperSnapshot ?: repositoryWallpaper).bitmap,
                 )
@@ -251,6 +315,7 @@ fun IconStyleScreen(
                     endLabel = label("着色", "色付き", "Tinted"),
                     tag = "control-center-glass-tint",
                     onValueChange = { ctrlTint = it },
+                    enabled = refractLab.supportsPanelAdjustments,
                     onValueChangeFinished = { ConfigManager.setControlCenterTint(ctrlTint) },
                 )
                 IconStyleSlider(
@@ -404,6 +469,69 @@ internal fun IconStyleSlider(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Text(endLabel, style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun RefractionParamSlider(
+    param: GlassRefractionLab.Param,
+    value: Int,
+    language: UiLanguage,
+    enabled: Boolean,
+    onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    val title = if (language == UiLanguage.CHINESE) param.titleZh else param.titleEn
+    val summary = if (language == UiLanguage.CHINESE) param.summaryZh else param.summaryEn
+    BasicComponent(
+        title = title,
+        summary = summary,
+        endActions = {
+            Text(
+                param.formatValue(value),
+                color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                fontWeight = FontWeight.Medium,
+            )
+        },
+        bottomAction = {
+            Column {
+                Slider(
+                    value = value.toFloat(),
+                    onValueChange = { onValueChange(it.roundToInt().coerceIn(param.minInt, param.maxInt)) },
+                    onValueChangeFinished = onValueChangeFinished,
+                    valueRange = param.minInt.toFloat()..param.maxInt.toFloat(),
+                    steps = 0,
+                    enabled = enabled,
+                    modifier = Modifier.testTag("refract-${param.id}").semantics {
+                        contentDescription = title
+                        if (!enabled) disabled()
+                        setProgress { target ->
+                            if (!enabled) return@setProgress false
+                            onValueChange(target.roundToInt().coerceIn(param.minInt, param.maxInt))
+                            onValueChangeFinished()
+                            true
+                        }
+                    },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        param.formatValue(param.minInt),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Text(
+                        "${if (language == UiLanguage.CHINESE) "默认" else "Default"} ${param.formatValue(param.defaultInt)}",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    Text(
+                        param.formatValue(param.maxInt),
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
                 }
             }
         },

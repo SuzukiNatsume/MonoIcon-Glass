@@ -139,6 +139,7 @@ internal object HyperOs4ThemeSync {
                 key != ConfigManager.KEY_CONTROL_CENTER_BLUR &&
                 key != ConfigManager.KEY_CONTROL_CENTER_TINT &&
                 key != ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP &&
+                (key == null || !key.startsWith(ConfigManager.KEY_REFRACT_LAB_PREFIX)) &&
                 (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
                 when {
                     key == ConfigManager.KEY_GLASS -> prepareStyle(app)

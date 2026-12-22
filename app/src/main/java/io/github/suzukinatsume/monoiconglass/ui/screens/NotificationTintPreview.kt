@@ -26,11 +26,17 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-internal fun NotificationTintPreview(percent: Int, backgroundBlur: Int, label: String, wallpaper: android.graphics.Bitmap?) {
+internal fun NotificationTintPreview(
+    adjustment: Int,
+    backgroundBlur: Int,
+    glassBlurPercent: Int,
+    label: String,
+    wallpaper: android.graphics.Bitmap?,
+) {
     val dark = MiuixTheme.colorScheme.onSurface.luminance() > .5f
     val ink = if (dark) Color.White else Color.Black
     val tint = if (dark) Color(0xffeef3f8) else Color.White
-    val opacity = NotificationGlass.opacity(.10f, percent, dark)
+    val opacity = NotificationGlass.opacity(.10f, adjustment, dark)
     val sky = remember { Brush.linearGradient(listOf(Color(0xff88caff), Color(0xff315194), Color(0xffffbc72))) }
     val image = remember(wallpaper) { wallpaper?.takeUnless { it.isRecycled }?.asImageBitmap() }
     fun previewRadius(radius: Float) = (radius * 2f).roundToInt() / 2f
@@ -46,7 +52,9 @@ internal fun NotificationTintPreview(percent: Int, backgroundBlur: Int, label: S
         Backdrop(Modifier.fillMaxSize().blur(previewRadius(backdropRadius).dp))
         Box(Modifier.fillMaxWidth(.82f).height(48.dp).clip(CircleShape)
             .border(1.dp, Color.White.copy(alpha = .42f), CircleShape), contentAlignment = Alignment.Center) {
-            Backdrop(Modifier.requiredSize(width, 122.dp).blur(previewRadius(backdropRadius + 10f * NotificationGlass.clarityScale(percent)).dp))
+            val glassRadius = 10f * glassBlurPercent / 100f * NotificationGlass.clarityScale(adjustment)
+            Backdrop(Modifier.requiredSize(width, 122.dp)
+                .blur(previewRadius(backdropRadius + glassRadius).dp))
             Row(Modifier.fillMaxSize().background(tint.copy(alpha = opacity)).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.foundation.Image(Icons.Rounded.Search, null, Modifier.size(20.dp),

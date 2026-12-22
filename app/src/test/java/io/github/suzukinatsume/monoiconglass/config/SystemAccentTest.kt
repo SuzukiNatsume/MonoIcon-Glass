@@ -9,10 +9,18 @@ class SystemAccentTest {
         assertEquals(0x3482FF, SystemAccent.BLUE.lightPrimaryRgb)
         assertEquals(0x277AF7, SystemAccent.BLUE.darkPrimaryRgb)
         assertEquals(0x4788FF, SystemAccent.BLUE.darkLevel1Rgb)
-        assertEquals("SPRITZ", SystemAccent.GRAPHITE.monetStyle)
+        assertEquals("MONOCHROMATIC", SystemAccent.GRAPHITE.monetStyle)
         assertEquals(SystemAccent.BLUE, SystemAccent.fromStored(null))
         assertEquals(SystemAccent.BLUE, SystemAccent.fromStored("UNKNOWN"))
         assertEquals(SystemAccent.PURPLE, SystemAccent.fromStored("PURPLE"))
+    }
+
+    @Test fun allAccentsWriteTheExpectedMonetStyle() {
+        for (accent in SystemAccent.entries) {
+            val style = if (accent == SystemAccent.GRAPHITE) "MONOCHROMATIC" else "TONAL_SPOT"
+            val json = SystemAccentPalette.monetOverlayJson(accent, 0L)
+            assertTrue(accent.name, json.contains(""""android.theme.customization.theme_style":"$style""""))
+        }
     }
 
     @Test fun monetJsonContainsPresetSeedAndStyle() {
@@ -20,11 +28,11 @@ class SystemAccentTest {
         assertTrue(purpleJson.contains("\"android.theme.customization.color_source\":\"preset\""))
         assertTrue(purpleJson.contains("\"android.theme.customization.system_palette\":\"9A55A3\""))
         assertTrue(purpleJson.contains("\"android.theme.customization.accent_color\":\"9A55A3\""))
-        assertTrue(purpleJson.contains("\"android.theme.customization.theme_style\":\"VIBRANT\""))
+        assertTrue(purpleJson.contains("\"android.theme.customization.theme_style\":\"TONAL_SPOT\""))
         assertTrue(purpleJson.contains("\"_applied_timestamp\":123456"))
 
         val graphiteJson = SystemAccentPalette.monetOverlayJson(SystemAccent.GRAPHITE, 999L)
-        assertTrue(graphiteJson.contains("\"android.theme.customization.theme_style\":\"SPRITZ\""))
+        assertTrue(graphiteJson.contains("\"android.theme.customization.theme_style\":\"MONOCHROMATIC\""))
     }
 
     @Test fun accentBlueClassifierMatchesHyperOsBluesAndExcludesSemanticColors() {

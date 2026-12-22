@@ -17,7 +17,6 @@ enum class SystemAccent(
     val darkPrimaryRgb: Int,
     val darkLevel1Rgb: Int,
     val monetSeedHex: String,
-    val monetStyle: String,
     val labelZh: String,
     val labelJa: String,
     val labelEn: String,
@@ -28,7 +27,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0x277AF7,
         darkLevel1Rgb = 0x4788FF,
         monetSeedHex = "3482FF",
-        monetStyle = "TONAL_SPOT",
         labelZh = "蓝色（系统默认）",
         labelJa = "ブルー（標準）",
         labelEn = "Blue (Default)",
@@ -39,7 +37,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0xA662B0,
         darkLevel1Rgb = 0xB878C2,
         monetSeedHex = "9A55A3",
-        monetStyle = "VIBRANT",
         labelZh = "紫色",
         labelJa = "パープル",
         labelEn = "Purple",
@@ -50,7 +47,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0xE45C9C,
         darkLevel1Rgb = 0xEE72AC,
         monetSeedHex = "E45C9C",
-        monetStyle = "VIBRANT",
         labelZh = "粉色",
         labelJa = "ピンク",
         labelEn = "Pink",
@@ -61,7 +57,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0xEC5F5D,
         darkLevel1Rgb = 0xF47573,
         monetSeedHex = "EC5F5D",
-        monetStyle = "VIBRANT",
         labelZh = "红色",
         labelJa = "レッド",
         labelEn = "Red",
@@ -72,7 +67,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0xE8883A,
         darkLevel1Rgb = 0xF29B52,
         monetSeedHex = "E8883A",
-        monetStyle = "VIBRANT",
         labelZh = "橙色",
         labelJa = "オレンジ",
         labelEn = "Orange",
@@ -83,7 +77,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0xE8B82E,
         darkLevel1Rgb = 0xF6C844,
         monetSeedHex = "F6C844",
-        monetStyle = "VIBRANT",
         labelZh = "黄色",
         labelJa = "イエロー",
         labelEn = "Yellow",
@@ -94,7 +87,6 @@ enum class SystemAccent(
         darkPrimaryRgb = 0x78B856,
         darkLevel1Rgb = 0x8CC86C,
         monetSeedHex = "78B856",
-        monetStyle = "VIBRANT",
         labelZh = "绿色",
         labelJa = "グリーン",
         labelEn = "Green",
@@ -105,11 +97,13 @@ enum class SystemAccent(
         darkPrimaryRgb = 0x8C8C92,
         darkLevel1Rgb = 0xA0A0A6,
         monetSeedHex = "8C8C8C",
-        monetStyle = "SPRITZ",
         labelZh = "石墨色",
         labelJa = "グラファイト",
         labelEn = "Graphite",
     );
+
+    val monetStyle: String
+        get() = if (this == GRAPHITE) "MONOCHROMATIC" else "TONAL_SPOT"
 
     val swatchArgb: Int get() = (0xFF shl 24) or (swatchRgb and 0xFFFFFF)
 

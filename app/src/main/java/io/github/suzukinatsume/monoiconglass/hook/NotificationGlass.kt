@@ -2,17 +2,26 @@ package io.github.suzukinatsume.monoiconglass.hook
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
-import android.view.ViewGroup
-import kotlin.math.roundToInt
 import io.github.libxposed.api.XposedInterface
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
+import io.github.suzukinatsume.monoiconglass.config.GlassRefractionLab
+import io.github.suzukinatsume.monoiconglass.hook.glass.GlassBlurPipeline
+import io.github.suzukinatsume.monoiconglass.hook.glass.GlassShadeBackdrop
+import io.github.suzukinatsume.monoiconglass.hook.glass.GlassSurface
+import io.github.suzukinatsume.monoiconglass.hook.glass.GlassSurfacePolicy
+import io.github.suzukinatsume.monoiconglass.hook.glass.ShadeProviderKind
+import kotlin.math.roundToInt
 
-/** Operate on each surface’s resolved profile, never on the shared ROM presets. */
+/**
+ * Pure optical math for HyperOS 4 BionicsToken 42-float profiles and blur radii.
+ * Operates on each surface's resolved profile, never mutating shared ROM presets.
+ */
 internal object NotificationGlass {
-    // Zero-based slots verified in MIUISystemUIPlugin BionicsToken.toBionicsParams.
     private const val RED = 11
     private const val GREEN = 12
     private const val BLUE = 13
@@ -22,9 +31,12 @@ internal object NotificationGlass {
     private const val SHAPE_EDGE_POW = 20
     private const val SHAPE_THICKNESS_PX = 21
     private const val REFLECTION_LIGHTEN = 23
+    // Verified in libhwui.so (0xa4a9c8..0xa4a9e0): uRefractBlurScale = slot[31] * 0.85f.
+    private const val REFRACT_BLUR_SCALE = 31
     private const val REFRACT_IOR = 32
+    private const val UNSHADE = 36
 
-    // iOS 27 Clear limit retains ~1.5dp soft blur (~10% of HyperOS 18dp default) rather than 0px raw cutout.
+    // iOS 27 Clear limit retains ~10% soft blur (~1.5dp) rather than a 0px raw cutout.
     private const val MIN_CARD_CLARITY_SCALE = 0.10f
     private const val DARK_FROST_WHITE = 0.92f
 
@@ -36,7 +48,7 @@ internal object NotificationGlass {
     fun shadeClarityScale(percent: Int): Float = (100 + percent.coerceIn(-100, 0)) / 100f
 
     /**
-     * Scales PassBlur's shared behind-window capture texture smoothly from ROM default (0.25x)
+     * Scales PassBlur's behind-window capture texture smoothly from ROM default (0.25x)
      * up to full native 1.0x resolution as card clarity approaches -100%.
      */
     fun passTextureScale(percent: Int): Float {
@@ -47,11 +59,11 @@ internal object NotificationGlass {
 
     fun visibleTextureScale(notif: Float, control: Float, notifWeight: Float, controlWeight: Float): Float {
         val total = notifWeight + controlWeight
-        if (total <= 0.0001f) return .25f
+        if (total <= 0.0001f) return 0.25f
         return (notif * notifWeight + control * controlWeight) / total
     }
 
-    fun blurAdjustment(shade: Boolean, background: Int, glass: Int) =
+    fun blurAdjustment(shade: Boolean, background: Int, glass: Int): Int =
         if (shade) background.coerceIn(0, 100) - 100 else glass.coerceIn(-100, 0)
 
     fun radius(base: Int, percent: Int, shade: Boolean = false): Int {
@@ -62,9 +74,7 @@ internal object NotificationGlass {
 
     fun opacity(base: Float, percent: Int, dark: Boolean): Float {
         val t = percent.coerceIn(0, 100) / 100f
-        // Calibrated to iOS 27 Tinted limit: frosted translucent sheen (~60% backdrop contrast retained)
-        // rather than heavy opaque fill.
-        val tint = if (dark) .28f * t else .30f * t + .08f * t * t
+        val tint = if (dark) 0.28f * t else 0.30f * t + 0.08f * t * t
         return base + (1f - base) * tint
     }
 
@@ -90,9 +100,7 @@ internal object NotificationGlass {
         if (!applyTint && !softenEdge) return profile
         return profile.copyOf().also { out ->
             if (softenEdge) {
-                // HyperOS 4 defaults (edge=72px, edgePow=3.8, IOR=4.0) compress the entire bevel
-                // into the outer ~20% of the rim, looking narrow and harsh. Widening shapeEdgePx
-                // and lowering shapeEdgePow (~2.1) yields iOS 27's wider, gentler liquid-glass bevel.
+                out[REFRACT_BLUR_SCALE] = 1.0f / 0.85f
                 val baseEdge = profile[SHAPE_EDGE_PX]
                 if (baseEdge > 0f) {
                     val widenedEdge = (baseEdge * 1.45f).coerceAtMost(140f)
@@ -119,8 +127,6 @@ internal object NotificationGlass {
                 val t = percent.coerceIn(0, 100) / 100f
                 out[ALPHA] = opacity(profile[ALPHA], percent, dark)
                 if (dark) {
-                    // Match iOS 27 dark-mode Tinted glass: lift neutral dark uGlassColor toward
-                    // frosted cool-white instead of darkening cards toward black.
                     val r = profile[RED]
                     val g = profile[GREEN]
                     val b = profile[BLUE]
@@ -142,461 +148,161 @@ internal object NotificationGlass {
 }
 
 internal enum class PanelKind { NOTIFICATION, CONTROL_CENTER, VOLUME }
-private enum class ShadeProviderKind { COMBINED, NOTIFICATION, CONTROL_CENTER }
 
+/**
+ * Cleanly refactored orchestrator for Notification Center, Heads-Up Notifications,
+ * Control Center (Level-1 tiles + Level-2 outer big frames only), and Volume Panels
+ * (narrow volume slider/buttons + expanded wide outer big frame only).
+ *
+ * Preserves BOTH solidified presets (iOS 27 Preset & HyperOS 4 Preset) and Manual lab mode
+ * from [GlassRefractionLab].
+ */
 internal object NotificationGlassHook {
-    private val originals = java.util.WeakHashMap<View, FloatArray>()
-    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
-    private var listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+    // NotificationDismissViewGlassEffect applies the blur-only color stack before MiGlass.
+    // Preserve the latest stock stack through preference replays without touching the animated glyph.
+    private val dismissColors = java.util.WeakHashMap<View, ArrayList<*>>()
 
-    private val shadeViews = java.util.WeakHashMap<View, ShadeProviderKind>()
-    private val shadeBaseRadii = java.util.WeakHashMap<View, IntArray>()
+    private fun syncDismissColors(view: View, enabled: Boolean) {
+        if (!GlassSurfacePolicy.isDismissButton(view.javaClass.name)) return
+        runCatching {
+            val colors = View::class.java.getMethod("getMiBackgroundBlendColors").invoke(view) as ArrayList<*>
+            if (enabled && colors.isNotEmpty()) {
+                View::class.java.getMethod("clearMiBackgroundBlendColor").invoke(view)
+                dismissColors[view] = colors
+                android.util.Log.d("SukaIcon", "Dismiss glass applied, removed ${colors.size} stock blends")
+            } else if (!enabled) {
+                val saved = dismissColors.remove(view)
+                if (saved != null && colors.isEmpty()) {
+                    View::class.java.getMethod("setMiBackgroundBlendColors", ArrayList::class.java).invoke(view, saved)
+                }
+            }
+        }.onFailure { android.util.Log.w("SukaIcon", "Dismiss blend unavailable", it) }
+    }
+
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+    private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    private val managedViews = java.util.WeakHashMap<View, GlassSurface>()
+    private val originalProfiles = java.util.WeakHashMap<View, FloatArray>()
+    private val glassBaseRadii = java.util.WeakHashMap<View, IntArray>()
+    private val headsUpCards = java.util.WeakHashMap<View, Boolean>()
+
+    private val activeWhitePluginLoaders = java.util.WeakHashMap<ClassLoader, Boolean>()
+    private val activeWhiteViews = java.util.WeakHashMap<View, Boolean>()
+    private val activeWhiteBlendViews = java.util.WeakHashMap<View, Boolean>()
+    private val blendTrackingDepth = ThreadLocal.withInitial { 0 }
+
+    private val controlCenterMaterials = java.util.WeakHashMap<ClassLoader, FloatArray>()
+    private val notificationMaterials = java.util.WeakHashMap<android.content.res.Resources, FloatArray>()
+
+    private var setBgBlurRadiusMethod: java.lang.reflect.Method? = null
+
     private var glassEnabled = true
+    private var notifAdjustment = 0
     private var notifTint = 0
     private var notifBlur = 100
+    private var ctrlAdjustment = 0
     private var ctrlTint = 0
     private var ctrlBlur = 100
     private var lockscreenBackdrop = false
+    private var refractLab = GlassRefractionLab.Snapshot(GlassRefractionLab.Profile.HYPEROS_4)
 
-    private val coverSheet = NotificationCoverSheetController { syncCoverSheetAndBackdrop() }
-    @Volatile private var shadeController: Any? = null
-    private var lastNotifRatio = 0f
-    private var lastCtrlRatio = 0f
-    private var lastIsSwitching = false
-    private var lastSwitchProgress = 1f
-    private var lastIsKeyguard = false
-    private var lastShadeScale = -1f
+    // Exposed for unit tests & diagnostics
+    internal val activeWhiteTokenNames get() = GlassSurfacePolicy.activeWhiteTokenNames
+    internal val mainProgressBlendTokenNames get() = GlassSurfacePolicy.mainProgressBlendTokenNames
+    internal fun isPanelClass(name: String) = GlassSurfacePolicy.isPanelClass(name)
+    internal fun isVolumeClass(name: String) = GlassSurfacePolicy.isVolumeClass(name)
+    internal fun panelKindForClass(name: String) = GlassSurfacePolicy.panelKindForClass(name)
+    internal fun isSharedContainerClass(name: String) = GlassSurfacePolicy.isSharedContainerClass(name)
+    internal fun isFallbackContainerClass(name: String) = GlassSurfacePolicy.isFallbackContainerClass(name)
 
-    // Reflection handles for ShadeBlendBlurControllerImpl / ShadeBlurController (resolved once on install).
-    private var fShadeBlurController: java.lang.reflect.Field? = null
-    private var fKeyguardDelegate: java.lang.reflect.Field? = null
-    private var fShadeWindowView: java.lang.reflect.Field? = null
-    private var fNotifPanelView: java.lang.reflect.Field? = null
-    private var fAppContext: java.lang.reflect.Field? = null
-    private var fCombinedProvider: java.lang.reflect.Field? = null
-    private var fNotifProvider: java.lang.reflect.Field? = null
-    private var fCtrlProvider: java.lang.reflect.Field? = null
-    private var fProviderView: java.lang.reflect.Field? = null
-    private var fBlendThis0: java.lang.reflect.Field? = null
-    private var mGetNotifBlurState: java.lang.reflect.Method? = null
-    private var mGetCtrlBlurState: java.lang.reflect.Method? = null
-    private var mStateFlowGetValue: java.lang.reflect.Method? = null
-    private var mLazyGet: java.lang.reflect.Method? = null
-    private var fIsKeyguardShowing: java.lang.reflect.Field? = null
-    private var setBgBlurRadiusMethod: java.lang.reflect.Method? = null
-
-    private data class LocalState(
-        val radius: Int,
-        val mode: Int,
-        val pass: Boolean,
-        val passScale: Float,
-        val blurType: Int,
-        val container: View?,
-    )
-    private val local = java.util.WeakHashMap<View, LocalState>()
-    private val sharedContainers = java.util.WeakHashMap<View, LocalState>()
-    private val bypassedBlendViews = java.util.WeakHashMap<View, Boolean>()
-    private val floatingBackgroundRadii = java.util.WeakHashMap<View, Int>()
-    private val headsUpCards = java.util.WeakHashMap<View, Boolean>()
-    private val compactVolumeCards = java.util.WeakHashMap<View, Boolean>()
-
-    private fun isCompactVolumeCard(view: View): Boolean = compactVolumeCards.getOrPut(view) {
-        view.id != View.NO_ID && runCatching {
-            view.resources.getResourceEntryName(view.id) in compactVolumeGlassIds
-        }.getOrDefault(false)
-    }
-
-    private val compactVolumeGlassIds = setOf(
-        "volume_column_slider",
-        "volume_column_slider_bg_glass",
-        "miui_standard_btn",
-        "bg_blur",
-    )
-    private val compactVolumeRingerIds = setOf("miui_standard_btn", "bg_blur")
-    private val compactVolumeRingerCards = java.util.WeakHashMap<View, Boolean>()
-
-    private fun isCompactVolumeRingerButton(view: View): Boolean = compactVolumeRingerCards.getOrPut(view) {
-        view.id != View.NO_ID && runCatching {
-            view.resources.getResourceEntryName(view.id) in compactVolumeRingerIds
-        }.getOrDefault(false)
-    }
-    private val attachWatched = java.util.WeakHashMap<View, Boolean>()
-    private var applying = false
-
-    private class CardBlur {
-        private val type = View::class.java
-        private val radius = type.getDeclaredMethod("getMiBackgroundBlurRadius")
-        private val mode = type.getDeclaredMethod("getMiBackgroundBlurMode")
-        private val pass = type.getDeclaredMethod("getPassWindowBlurEnabled")
-        private val passScale = runCatching { type.getDeclaredMethod("getPassTextureScale") }.getOrNull()
-        private val blurType = runCatching { type.getDeclaredMethod("getMiBackgroundBlurType") }.getOrNull()
-        private val viewBlurMode = runCatching { type.getDeclaredMethod("getMiViewBlurMode") }.getOrNull()
-        private val getContainer = runCatching { type.getDeclaredMethod("getBackGroundBlurContainer") }.getOrNull()
-        private val chooseContainer = runCatching {
-            type.getDeclaredMethod("chooseBackgroundBlurContainer", View::class.java)
-        }.getOrNull()
-        private val setMode = type.getDeclaredMethod("setMiBackgroundBlurMode", Integer.TYPE)
-        private val setPass = type.getDeclaredMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
-        private val setRadius = type.getDeclaredMethod("setMiBackgroundBlurRadius", Integer.TYPE)
-        private val setGlass = type.getDeclaredMethod("setMiGlassBlurRadius", Integer.TYPE, Integer.TYPE)
-        private val setBlurType = runCatching {
-            type.getDeclaredMethod("setMiBackgroundBlurType", Integer.TYPE)
-        }.getOrNull()
-        private val disableContainBelow = runCatching {
-            type.getDeclaredMethod("disableMiBackgroundContainBelow", Boolean::class.javaPrimitiveType)
-        }.getOrNull()
-        private val setPassScale = runCatching {
-            type.getDeclaredMethod("setPassTextureScale", Float::class.javaPrimitiveType)
-        }.getOrNull()
-
-        private data class SharedStyle(val radius: Int, val textureScale: Float, val clear: Boolean, val cover: Boolean)
-        private val appliedSharedStyles = java.util.WeakHashMap<View, SharedStyle>()
-
-        private fun captureState(view: View) = LocalState(
-            radius = radius.invoke(view) as Int,
-            mode = mode.invoke(view) as Int,
-            pass = pass.invoke(view) as Boolean,
-            passScale = (runCatching { passScale?.invoke(view) as? Float }.getOrNull() ?: 0.25f),
-            blurType = (runCatching { blurType?.invoke(view) as? Int }.getOrNull() ?: 0),
-            container = runCatching { getContainer?.invoke(view) as? View }.getOrNull(),
-        )
-
-        private fun setBlurTypeIfChanged(view: View, targetType: Int) {
-            val currentType = runCatching { blurType?.invoke(view) as? Int }.getOrNull() ?: -1
-            if (currentType != targetType) {
-                runCatching { setBlurType?.invoke(view, targetType) }
-            }
-        }
-
-        private fun setPassScaleIfChanged(view: View, targetScale: Float) {
-            val currentScale = runCatching { passScale?.invoke(view) as? Float }.getOrNull() ?: -1f
-            if (kotlin.math.abs(currentScale - targetScale) > 0.01f) {
-                runCatching { setPassScale?.invoke(view, targetScale) }
-            }
-        }
-
-        private fun redirectBlendViewToStockShade(view: View, stockShade: View) {
-            if (view in originals || view in shadeViews || view in sharedContainers) return
-            val current = runCatching { getContainer?.invoke(view) as? View }.getOrNull()
-            // Never override an explicit mirrorBlurProvider when user is dragging Brightness mirror.
-            if (current != null && current !== stockShade && current !in sharedContainers) return
-            bypassedBlendViews[view] = true
-            if (current !== stockShade) {
-                runCatching { chooseContainer?.invoke(view, stockShade) }
-            }
-        }
-
-        private fun redirectNonGlassBlendChildren(root: View, stockShade: View) {
-            if (root !is ViewGroup) return
-            for (i in 0 until root.childCount) {
-                val child = root.getChildAt(i) ?: continue
-                val vbm = runCatching { viewBlurMode?.invoke(child) as? Int }.getOrNull() ?: 0
-                if (vbm > 0 && child !in originals) {
-                    redirectBlendViewToStockShade(child, stockShade)
-                }
-                if (child is ViewGroup) {
-                    redirectNonGlassBlendChildren(child, stockShade)
-                }
-            }
-        }
-
-        fun ensureBlendViewBypassesSharedContainer(view: View) {
-            if (applying || view in originals || view in shadeViews || view in sharedContainers) return
-            if (sharedContainers.keys.none { it.javaClass.name.contains("ControlCenter") }) return
-            val stockShade = combinedShadeContainer() ?: return
-            applying = true
-            try {
-                redirectBlendViewToStockShade(view, stockShade)
-            } finally {
-                applying = false
-            }
-        }
-
-        fun configureSharedContainer(
-            container: View,
-            enable: Boolean,
-            clearMode: Boolean,
-            r: Int,
-            tintPercent: Int,
-            inWindowBackdrop: Boolean,
-        ) {
-            if (!enable && container !in sharedContainers) return
-            val style = SharedStyle(r, if (clearMode) NotificationGlass.passTextureScale(tintPercent) else 0f,
-                clearMode, inWindowBackdrop)
-            if (enable && appliedSharedStyles[container] == style) return
-            val isNew = container !in sharedContainers
-            val state = sharedContainers.getOrPut(container) { captureState(container) }
-            if (enable) {
-                // For in-window CoverSheet sampling (pass=false), HWUI requires radius >= 1 to
-                // capture the in-window canvas snapshot into container->mBBF+#0x588 for MiGlass.
-                // For Control Center (pass=true), keep radius=0 so the shared container only runs
-                // the single MiGlass pass, and redirect non-MiGlass setMiViewBlurMode(1) children
-                // (Brightness & Volume slider progress fills) directly to NotificationShadeWindowView.
-                setRadius.invoke(container, if (inWindowBackdrop) r.coerceAtLeast(1) else 0)
-                // MiGlassFilter reads small/big glass blur radius from its container's mBBF (#0x3c0/#0x3c4)
-                // and caches the single blurred image in container->mBBF+#0x588 for all child tiles.
-                setGlass.invoke(container, r, r)
-                setMode.invoke(container, 1)
-                if (inWindowBackdrop) {
-                    // Sample in-window CoverSheetHost directly below NotificationPanelView.
-                    setPass.invoke(container, false)
-                    runCatching { disableContainBelow?.invoke(container, false) }
-                    setBlurTypeIfChanged(container, if (clearMode) 2 else state.blurType)
+    private val backdrop: GlassShadeBackdrop by lazy {
+        GlassShadeBackdrop(
+            main = main,
+            isGlassEnabled = { glassEnabled },
+            notifBlurPercent = { notifBlur },
+            ctrlBlurPercent = { ctrlBlur },
+            notifTintPercent = { notifTint },
+            isLockscreenBackdropEnabled = { lockscreenBackdrop },
+            onCoverSheetModeChanged = { useCover, active ->
+                if (!useCover && active && notifTint >= 0 && notifBlur == 100) {
+                    runCatching {
+                        blurPipeline?.restoreSharedContainers { it.javaClass.name.contains("Notification") }
+                    }
                 } else {
-                    setPass.invoke(container, true)
-                    // Keep the Control Center's capture scheduler. Type 2 removes the
-                    // platform interval and repeatedly resamples the full window during interaction.
-                    val forceUnthrottled = clearMode && !container.javaClass.name.contains("ControlCenter")
-                    setBlurTypeIfChanged(container, if (forceUnthrottled) 2 else state.blurType)
-                    runCatching { disableContainBelow?.invoke(container, clearMode) }
-                    setPassScaleIfChanged(
-                        container,
-                        if (clearMode) NotificationGlass.passTextureScale(tintPercent) else state.passScale,
-                    )
-                    if (isNew && container.javaClass.name.contains("ControlCenter")) {
-                        combinedShadeContainer()?.let { stockShade ->
-                            redirectNonGlassBlendChildren(container, stockShade)
+                    runCatching {
+                        blurPipeline?.reconfigureNotificationSharedContainers(
+                            clearMode = active && notifTint < 0,
+                            tintPercent = notifTint,
+                            inWindowBackdrop = useCover,
+                        )
+                    }
+                }
+                managedViews.toList().forEach { (view, surface) ->
+                    if (surface == GlassSurface.NOTIFICATION_CARD) {
+                        runCatching { blurPipeline?.apply(view, surface, active) }
+                    }
+                }
+            },
+            onShadeScaleChanged = { reapplyCombinedShadeBlur() },
+        )
+    }
+
+    private val blurPipeline: GlassBlurPipeline? by lazy {
+        runCatching {
+            GlassBlurPipeline(
+                tintFor = ::tintFor,
+                backgroundBlurFor = ::backgroundBlurFor,
+                glassBlurScaleFor = ::glassBlurScale,
+                isCoverSheetActiveFor = { view ->
+                    view !in headsUpCards && backdrop.isCoverSheetActiveFor(view)
+                },
+                isCoverSheetActive = { backdrop.isCoverSheetActive() },
+                isLockscreenBackdropEnabled = { lockscreenBackdrop },
+                isKeyguardShowing = { backdrop.lastIsKeyguard },
+                combinedShadeContainer = { backdrop.combinedShadeContainer() },
+                isShadeView = { it in backdrop.shadeViews },
+                isManagedView = { it in managedViews },
+                shadeScaleFor = { view ->
+                    val notifScale = if (backdrop.isCoverSheetActive()) 0.25f else NotificationGlass.passTextureScale(notifTint)
+                    val ctrlScale = NotificationGlass.passTextureScale(ctrlTint)
+                    when (backdrop.shadeViews[view]) {
+                        ShadeProviderKind.NOTIFICATION -> notifScale
+                        ShadeProviderKind.CONTROL_CENTER -> ctrlScale
+                        else -> if (backdrop.lastIsSwitching) {
+                            NotificationGlass.visibleTextureScale(
+                                notifScale, ctrlScale,
+                                backdrop.lastSwitchProgress, 1f - backdrop.lastSwitchProgress,
+                            )
+                        } else {
+                            NotificationGlass.visibleTextureScale(
+                                notifScale, ctrlScale,
+                                backdrop.lastNotifRatio, backdrop.lastCtrlRatio,
+                            )
                         }
                     }
-                }
-                appliedSharedStyles[container] = style
-            } else {
-                appliedSharedStyles.remove(container)
-                setRadius.invoke(container, state.radius)
-                setGlass.invoke(container, state.radius, state.radius)
-                setMode.invoke(container, state.mode)
-                setPass.invoke(container, state.pass)
-                setBlurTypeIfChanged(container, state.blurType)
-                runCatching { disableContainBelow?.invoke(container, false) }
-                setPassScaleIfChanged(container, state.passScale)
-                sharedContainers.remove(container)
-                if (container.javaClass.name.contains("ControlCenter")) {
-                    bypassedBlendViews.keys.toList().forEach { v ->
-                        runCatching { chooseContainer?.invoke(v, null) }
+                },
+                nativeGlassRadiiFor = { view ->
+                    glassBaseRadii[view]?.let { base ->
+                        GlassBlurPipeline.GlassRadii(base[0], base.getOrElse(1) { base[0] })
                     }
-                    bypassedBlendViews.clear()
-                }
-            }
-        }
-
-        fun restoreSharedContainers(filter: (View) -> Boolean = { true }) {
-            if (applying) return
-            applying = true
-            try {
-                sharedContainers.keys.toList().filter(filter).forEach { container ->
-                    configureSharedContainer(
-                        container = container,
-                        enable = false,
-                        clearMode = false,
-                        r = 0,
-                        tintPercent = 0,
-                        inWindowBackdrop = false,
-                    )
-                }
-            } finally {
-                applying = false
-            }
-        }
-
-        fun reconfigureNotificationSharedContainers(
-            clearMode: Boolean,
-            tintPercent: Int,
-            inWindowBackdrop: Boolean,
-        ) {
-            if (applying) return
-            applying = true
-            try {
-                sharedContainers.keys.toList()
-                    .filter { it.javaClass.name.contains("Notification") }
-                    .forEach { container ->
-                        val r = NotificationGlass.radius(
-                            (18 * container.resources.displayMetrics.density).roundToInt(),
-                            tintPercent,
-                        )
-                        configureSharedContainer(
-                            container = container,
-                            enable = true,
-                            clearMode = clearMode,
-                            r = r,
-                            tintPercent = tintPercent,
-                            inWindowBackdrop = inWindowBackdrop,
-                        )
-                    }
-            } finally {
-                applying = false
-            }
-        }
-
-        fun applyVolumeBackdrop(view: View) {
-            if (applying) return
-            val clearMode = ctrlTint < 0
-            if (!clearMode && view !in local) return
-            applying = true
-            try {
-                val state = local.getOrPut(view) { captureState(view) }
-                setBlurTypeIfChanged(view, if (clearMode) 2 else state.blurType)
-                setPassScaleIfChanged(
-                    view,
-                    if (clearMode) NotificationGlass.passTextureScale(ctrlTint) else state.passScale,
-                )
-                if (!clearMode) local.remove(view)
-            } finally {
-                applying = false
-            }
-        }
-
-        fun apply(view: View, active: Boolean) {
-            if (applying || view in shadeViews || view in sharedContainers) return
-            val kind = panelKind(view) ?: return
-            val tint = tintFor(kind)
-            val compactVolume = kind == PanelKind.VOLUME && isCompactVolumeCard(view)
-            val headsUp = view in headsUpCards
-            val bgBlur = if (compactVolume) ctrlBlur else backgroundBlurFor(kind)
-            val useCoverSheet = active && kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
-            val clearMode = active && tint < 0
-            val enable = clearMode || useCoverSheet || (active && (kind != PanelKind.VOLUME || compactVolume) && bgBlur < 100)
-            if (active && !view.isAttachedToWindow &&
-                (enable || (kind == PanelKind.NOTIFICATION && lockscreenBackdrop && !lastIsKeyguard)) &&
-                attachWatched.put(view, true) == null) {
-                view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) {
-                        v.removeOnAttachStateChangeListener(this)
-                        attachWatched.remove(v)
-                        if (v in originals) runCatching { apply(v, true) }
-                    }
-                    override fun onViewDetachedFromWindow(v: View) = Unit
-                })
-            }
-            if (!enable && view !in local) return
-            applying = true
-            try {
-                val state = local.getOrPut(view) { captureState(view) }
-                val target = NotificationGlass.radius((18 * view.resources.displayMetrics.density).roundToInt(), tint)
-                val r = if (enable) target else state.radius
-
-                if (headsUp || compactVolume) {
-                    // Floating windows sample their own backdrop. Keep the OEM capture
-                    // mode and adjust the two radii without borrowing a shade container.
-                    val baseRadius = floatingBackgroundRadii[view] ?: state.radius
-                    val localRadius = if (enable) target else baseRadius
-                    setGlass.invoke(view, localRadius, localRadius)
-                    if (state.mode > 0 || state.pass) {
-                        setRadius.invoke(view, if (enable) {
-                            NotificationGlass.radius(baseRadius, bgBlur - 100, shade = true)
-                        } else baseRadius)
-                        setBlurTypeIfChanged(view, if (clearMode) 2 else state.blurType)
-                        setPassScaleIfChanged(view, if (clearMode) {
-                            NotificationGlass.passTextureScale(tint)
-                        } else state.passScale)
-                    }
-                    if (!enable) local.remove(view)
-                    return
-                }
-
-                if (kind == PanelKind.VOLUME) {
-                    // VolumePanelDialogController has no full-screen BlurProviderView behind it.
-                    // Never force mode=1, pass=true, or disableContainBelow=true on child buttons
-                    // (such as the expanded mute button), which would punch a transparent hole
-                    // through ExpandBlurFrameLayout down to the app behind the dialog.
-                    setGlass.invoke(view, r, r)
-                    if (state.mode > 0 || state.pass) {
-                        setRadius.invoke(view, if (enable) 0 else state.radius)
-                        setBlurTypeIfChanged(view, if (clearMode) 2 else state.blurType)
-                        setPassScaleIfChanged(
-                            view,
-                            if (clearMode) NotificationGlass.passTextureScale(tint) else state.passScale,
-                        )
-                    }
-                    if (!enable) local.remove(view)
-                    return
-                }
-
-                val shared = if (chooseContainer != null) findSharedContainer(view) else null
-
-                if (enable && shared != null) {
-                    configureSharedContainer(
-                        container = shared,
-                        enable = true,
-                        clearMode = clearMode,
-                        r = r,
-                        tintPercent = tint,
-                        inWindowBackdrop = useCoverSheet,
-                    )
-                    setRadius.invoke(view, 0)
-                    setGlass.invoke(view, r, r)
-                    setMode.invoke(view, 0)
-                    runCatching { chooseContainer?.invoke(view, shared) }
-                    setPass.invoke(view, state.pass)
-                    setBlurTypeIfChanged(view, state.blurType)
-                    runCatching { disableContainBelow?.invoke(view, false) }
-                    return
-                }
-
-                if (enable) {
-                    setRadius.invoke(view, if (useCoverSheet) r.coerceAtLeast(1) else 0)
-                    setGlass.invoke(view, r, r)
-                    setMode.invoke(view, 1)
-                    setPass.invoke(view, !useCoverSheet)
-                    val forceUnthrottled = clearMode && kind != PanelKind.CONTROL_CENTER
-                    setBlurTypeIfChanged(view, if (forceUnthrottled) 2 else state.blurType)
-                    runCatching { disableContainBelow?.invoke(view, !useCoverSheet && clearMode) }
-                    if (!useCoverSheet) {
-                        setPassScaleIfChanged(
-                            view,
-                            if (clearMode) NotificationGlass.passTextureScale(tint) else state.passScale,
-                        )
-                    }
-                } else {
-                    setRadius.invoke(view, state.radius)
-                    setGlass.invoke(view, state.radius, state.radius)
-                    setMode.invoke(view, state.mode)
-                    runCatching { chooseContainer?.invoke(view, state.container) }
-                    setPass.invoke(view, state.pass)
-                    setBlurTypeIfChanged(view, state.blurType)
-                    runCatching { disableContainBelow?.invoke(view, false) }
-                    setPassScaleIfChanged(view, state.passScale)
-                    local.remove(view)
-                }
-            } finally {
-                applying = false
-            }
-        }
-
-        fun applyShadeScale(view: View) {
-            if (applying) return
-            val notifScale = if (isCoverSheetActive()) 0.25f else NotificationGlass.passTextureScale(notifTint)
-            val ctrlScale = NotificationGlass.passTextureScale(ctrlTint)
-            val targetScale = when (shadeViews[view]) {
-                ShadeProviderKind.NOTIFICATION -> notifScale
-                ShadeProviderKind.CONTROL_CENTER -> ctrlScale
-                else -> if (lastIsSwitching) {
-                    NotificationGlass.visibleTextureScale(notifScale, ctrlScale, lastSwitchProgress, 1f - lastSwitchProgress)
-                } else {
-                    NotificationGlass.visibleTextureScale(notifScale, ctrlScale, lastNotifRatio, lastCtrlRatio)
-                }
-            }
-            val currentScale = runCatching { passScale?.invoke(view) as? Float }.getOrNull() ?: -1f
-            if (kotlin.math.abs(currentScale - targetScale) <= 0.01f) return
-            applying = true
-            try {
-                runCatching { setPassScale?.invoke(view, targetScale) }
-            } finally {
-                applying = false
-            }
-        }
+                },
+            )
+        }.getOrNull()
     }
-    private val cardBlur by lazy { runCatching { CardBlur() }.getOrNull() }
-
-    private fun isCoverSheetActive(): Boolean =
-        lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingNotifications
-
-    private fun isCoverSheetActiveFor(view: View): Boolean =
-        view !in headsUpCards && lockscreenBackdrop && !lastIsKeyguard && coverSheet.isBackingView(view)
 
     private fun tintFor(kind: PanelKind): Int = when (kind) {
         PanelKind.NOTIFICATION -> notifTint
         PanelKind.CONTROL_CENTER, PanelKind.VOLUME -> ctrlTint
     }
+
+    private fun adjustmentFor(kind: PanelKind): Int = when (kind) {
+        PanelKind.NOTIFICATION -> notifAdjustment
+        PanelKind.CONTROL_CENTER, PanelKind.VOLUME -> ctrlAdjustment
+    }
+
+    private fun glassBlurScale(kind: PanelKind): Float =
+        refractLab.glassBlurPercent / 100f * NotificationGlass.clarityScale(adjustmentFor(kind))
 
     private fun backgroundBlurFor(kind: PanelKind): Int = when (kind) {
         PanelKind.NOTIFICATION -> notifBlur
@@ -608,202 +314,179 @@ internal object NotificationGlassHook {
         glassEnabled = prefs.getBoolean(ConfigManager.KEY_ENABLED, true)
         fun read(key: String, default: Int, min: Int): Int =
             if (glassEnabled) prefs.getInt(key, default).coerceIn(min, 100) else default
-        notifTint = read(ConfigManager.KEY_NOTIFICATION_TINT, 0, -100)
+        refractLab = GlassRefractionLab.readFromPrefs(prefs, glassEnabled)
+        notifAdjustment = if (refractLab.supportsPanelAdjustments) read(ConfigManager.KEY_NOTIFICATION_TINT, 0, -100) else 0
+        ctrlAdjustment = if (refractLab.supportsPanelAdjustments) read(ConfigManager.KEY_CONTROL_CENTER_TINT, 0, -100) else 0
+        val labBlurTint = (refractLab.glassBlurPercent - 100).coerceIn(-100, 0)
+        notifTint = if (refractLab.supportsPanelAdjustments) notifAdjustment else labBlurTint
+        ctrlTint = if (refractLab.supportsPanelAdjustments) ctrlAdjustment else labBlurTint
         notifBlur = read(ConfigManager.KEY_SHADE_BLUR, 100, 0)
-        ctrlTint = read(ConfigManager.KEY_CONTROL_CENTER_TINT, 0, -100)
         ctrlBlur = read(ConfigManager.KEY_CONTROL_CENTER_BLUR, 100, 0)
         lockscreenBackdrop = glassEnabled && prefs.getBoolean(ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP, false)
     }
 
-    private fun readFloatFlow(flow: Any?): Float {
-        if (flow == null) return 0f
-        val getter = mStateFlowGetValue ?: return 0f
-        return (runCatching { getter.invoke(flow) as? Number }.getOrNull()?.toFloat() ?: 0f).coerceIn(0f, 1f)
-    }
-
-    private fun readBoolFlow(flow: Any?): Boolean {
-        if (flow == null) return false
-        val getter = mStateFlowGetValue ?: return false
-        return runCatching { getter.invoke(flow) as? Boolean }.getOrNull() ?: false
-    }
-
-    private fun unwrapLazy(lazy: Any?): Any? {
-        if (lazy == null) return null
-        val getter = mLazyGet ?: return null
-        return runCatching { getter.invoke(lazy) }.getOrNull()
-    }
-
-    private fun combinedShadeContainer(): View? {
-        shadeViews.entries.firstOrNull { it.value == ShadeProviderKind.COMBINED }?.key?.let { return it }
-        val ctrlObj = shadeController ?: return null
-        return unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? View
-    }
-
-    private fun readKeyguardShowing(ctrlObj: Any): Boolean {
-        val kgDelegate = unwrapLazy(runCatching { fKeyguardDelegate?.get(ctrlObj) }.getOrNull()) ?: return false
-        val field = fIsKeyguardShowing ?: runCatching {
-            kgDelegate.javaClass.getDeclaredField("isKeyguardShowing").apply { isAccessible = true }
-        }.getOrNull()?.also { fIsKeyguardShowing = it } ?: return false
-        return readBoolFlow(runCatching { field.get(kgDelegate) }.getOrNull())
-    }
-
-    private fun registerAllProviderViews(ctrlObj: Any) {
-        val vf = fProviderView ?: return
-        runCatching {
-            fCombinedProvider?.get(ctrlObj)?.let { p ->
-                (vf.get(p) as? View)?.let { shadeViews[it] = ShadeProviderKind.COMBINED }
-            }
-            fNotifProvider?.get(ctrlObj)?.let { p ->
-                (vf.get(p) as? View)?.let { shadeViews[it] = ShadeProviderKind.NOTIFICATION }
-            }
-            fCtrlProvider?.get(ctrlObj)?.let { p ->
-                (vf.get(p) as? View)?.let { shadeViews[it] = ShadeProviderKind.CONTROL_CENTER }
-            }
-        }
-    }
-
-    private fun pollShadeStateFromController() {
-        val ctrlObj = shadeController ?: return
-        val blurCtrl = unwrapLazy(runCatching { fShadeBlurController?.get(ctrlObj) }.getOrNull())
-        if (blurCtrl != null) {
-            val nFlow = runCatching { mGetNotifBlurState?.invoke(blurCtrl) }.getOrNull()
-            val cFlow = runCatching { mGetCtrlBlurState?.invoke(blurCtrl) }.getOrNull()
-            if (nFlow != null) lastNotifRatio = readFloatFlow(nFlow)
-            if (cFlow != null) lastCtrlRatio = readFloatFlow(cFlow)
-        }
-        syncCoverSheetAndBackdrop()
-    }
-
-    private fun syncCoverSheetAndBackdrop() {
-        val ctrlObj = shadeController ?: return
-        val isKg = readKeyguardShowing(ctrlObj)
-        val kgChanged = isKg != lastIsKeyguard
-        lastIsKeyguard = isKg
-
-        // Attach CoverSheet to NotificationShadeWindowView (stationary root window, right before NotificationPanelView)
-        // so horizontal Notification <-> Control Center swipes crossfade cleanly without sideways shift.
-        val hostParent = (unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? ViewGroup)
-            ?: (unwrapLazy(runCatching { fNotifPanelView?.get(ctrlObj) }.getOrNull()) as? ViewGroup)
-        val appCtx = runCatching { fAppContext?.get(ctrlObj) as? Context }.getOrNull()
-        val prevCoverBacking = coverSheet.isBackingNotifications
-        coverSheet.update(
-            panelView = hostParent,
-            appContext = appCtx,
-            notifRatio = lastNotifRatio,
-            ctrlRatio = lastCtrlRatio,
-            isSwitching = lastIsSwitching,
-            switchProgress = lastSwitchProgress,
-            isKeyguard = isKg,
-            enabled = lockscreenBackdrop,
-            notifBlurPercent = notifBlur,
-        )
-        if ((prevCoverBacking != coverSheet.isBackingNotifications) || kgChanged) {
-            rebindNotificationCards()
-        }
-
-        // Keep combined BlurProviderView synchronized during horizontal Notification <-> Control Center swipes
-        // even when combinedBlurRatio stays constant at 1.0f.
-        val newScale = CoverSheetMath.combinedBackdropScale(
-            notifRatio = lastNotifRatio,
-            ctrlRatio = lastCtrlRatio,
-            isSwitching = lastIsSwitching,
-            switchProgress = lastSwitchProgress,
-            notifBlurPercent = notifBlur,
-            ctrlBlurPercent = ctrlBlur,
-            lockscreenBackdrop = lockscreenBackdrop && coverSheet.isWallpaperReady,
-            isKeyguard = isKg,
-        )
-        if (lastIsSwitching) combinedShadeContainer()?.let { cardBlur?.applyShadeScale(it) }
-        if (kotlin.math.abs(newScale - lastShadeScale) > 0.004f) {
-            lastShadeScale = newScale
-            reapplyCombinedShadeBlur()
-        }
-    }
-
-    private fun rebindNotificationCards() {
-        val active = glassEnabled
-        val useCover = active && isCoverSheetActive()
-        val notifNeedsShared = useCover || (active && (notifTint < 0 || notifBlur < 100))
-        if (!notifNeedsShared) {
-            runCatching {
-                cardBlur?.restoreSharedContainers { it.javaClass.name.contains("Notification") }
-            }
-        } else {
-            runCatching {
-                cardBlur?.reconfigureNotificationSharedContainers(
-                    clearMode = active && notifTint < 0,
-                    tintPercent = notifTint,
-                    inWindowBackdrop = useCover,
-                )
-            }
-        }
-        originals.keys.toList().forEach { view ->
-            if (panelKind(view) == PanelKind.NOTIFICATION) {
-                runCatching { cardBlur?.apply(view, active) }
-            }
-        }
-    }
-
     private fun reapplyCombinedShadeBlur() {
         val setter = setBgBlurRadiusMethod ?: return
-        shadeViews.toList().forEach { (view, kind) ->
+        backdrop.shadeViews.toList().forEach { (view, kind) ->
             if (kind == ShadeProviderKind.COMBINED) {
-                val base = shadeBaseRadii[view] ?: return@forEach
+                val base = backdrop.shadeBaseRadii[view] ?: return@forEach
                 runCatching { setter.invoke(view, base[0]) }
             }
         }
     }
 
-    private fun effectiveShadeScale(kind: ShadeProviderKind): Float = when (kind) {
-        ShadeProviderKind.NOTIFICATION ->
-            if (lockscreenBackdrop && coverSheet.isWallpaperReady && !lastIsKeyguard) 0f else notifBlur.coerceIn(0, 100) / 100f
-        ShadeProviderKind.CONTROL_CENTER ->
-            ctrlBlur.coerceIn(0, 100) / 100f
-        ShadeProviderKind.COMBINED ->
-            CoverSheetMath.combinedBackdropScale(
-                notifRatio = lastNotifRatio,
-                ctrlRatio = lastCtrlRatio,
-                isSwitching = lastIsSwitching,
-                switchProgress = lastSwitchProgress,
-                notifBlurPercent = notifBlur,
-                ctrlBlurPercent = ctrlBlur,
-                lockscreenBackdrop = lockscreenBackdrop && coverSheet.isWallpaperReady,
-                isKeyguard = lastIsKeyguard,
-            )
+    private fun classify(view: View, profile: FloatArray?): GlassSurface {
+        val entryName = GlassSurfacePolicy.resourceEntryName(view)
+        val ancestors = GlassSurfacePolicy.collectAncestorClasses(view)
+        return GlassSurfacePolicy.classifyNames(
+            selfClass = view.javaClass.name,
+            entryName = entryName,
+            ancestorClasses = ancestors,
+            isHeadsUp = view in headsUpCards,
+            isTrackedActiveWhite = view in activeWhiteViews,
+            hasManagedOuterAncestor = GlassSurfacePolicy.hasManagedOuterAncestor(view, managedViews),
+            isVolumeExpanded = GlassSurfacePolicy.isVolumePanelExpanded(view, managedViews),
+            profile = profile,
+        )
     }
 
-    private val controlCenterMaterials = java.util.WeakHashMap<ClassLoader, FloatArray>()
-    private val notificationMaterials = java.util.WeakHashMap<android.content.res.Resources, FloatArray>()
-
-    private fun panelMaterial(view: View, kind: PanelKind, profile: FloatArray): FloatArray? = runCatching {
-        when {
-            view in headsUpCards -> notificationMaterials.getOrPut(view.resources) {
-                val resources = view.resources
-                val id = resources.getIdentifier("notification_glass_params_normal", "array", "com.android.systemui")
-                val values = resources.obtainTypedArray(id)
+    private fun canonicalBaseMaterial(view: View): FloatArray? = runCatching {
+        // Unify ALL managed glass blocks (Notifications, Heads-Up, Control Center L1/L2 outer frames,
+        // Narrow & Expanded Volume outer frames) onto the exact same canonical HyperOS 4 glass token
+        // (notification_glass_params_normal == MiBackgroundStyle.DEFAULT_GLASS_TOKEN: r=1,g=1,b=1,
+        // alpha=0.10, innerColorMix=0.30, identical luminance/saturation/highlight optics) so every
+        // glass surface differs ONLY by its own panel clarity & opacity sliders.
+        notificationMaterials.getOrPut(view.resources) {
+            val res = view.resources
+            val id = res.getIdentifier("notification_glass_params_normal", "array", "com.android.systemui")
+            if (id != 0) {
+                val values = res.obtainTypedArray(id)
                 try {
-                    FloatArray(values.length()) { values.getFloat(it, Float.NaN) }
+                    return@getOrPut FloatArray(values.length()) { values.getFloat(it, Float.NaN) }
                 } finally {
                     values.recycle()
                 }
             }
-            kind == PanelKind.VOLUME && isCompactVolumeCard(view) -> {
-                // Keep active (bright white) Mute / DND button fill intact, matching active
-                // Control Center tiles, while aligning inactive dark buttons to Control Center glass.
-                if (isCompactVolumeRingerButton(view) && profile.size == 42 && profile[14] >= 0.55f) {
-                    return@runCatching null
-                }
-                val loader = view.context.classLoader
-                controlCenterMaterials.getOrPut(loader) {
-                    val style = loader.loadClass("miui.systemui.util.MiBackgroundStyle")
-                    val instance = style.getField("INSTANCE").get(null)
-                    val token = style.getMethod("getDEFAULT_GLASS_TOKEN").invoke(instance)
-                    (token.javaClass.getMethod("getToBionicsParams").invoke(token) as FloatArray).copyOf()
-                }
+            val loader = view.context.classLoader
+            controlCenterMaterials.getOrPut(loader) {
+                val style = loader.loadClass("miui.systemui.util.MiBackgroundStyle")
+                val instance = style.getField("INSTANCE").get(null)
+                val token = style.getMethod("getDEFAULT_GLASS_TOKEN").invoke(instance)
+                (token.javaClass.getMethod("getToBionicsParams").invoke(token) as FloatArray).copyOf()
             }
-            else -> null
         }
     }.getOrNull()
+
+    private fun installActiveWhiteTracking(api: XposedInterface, loader: ClassLoader) {
+        if (activeWhitePluginLoaders.containsKey(loader)) return
+        runCatching {
+            val blends = loader.loadClass("miui.systemui.util.MiuiColorBlendToken")
+            val instance = blends.getField("INSTANCE").get(null)
+            fun token(name: String) = runCatching { blends.getMethod("get$name").invoke(instance) }.getOrNull()
+                ?: runCatching {
+                    blends.getDeclaredField(name).apply { isAccessible = true }.get(instance)
+                }.getOrNull()
+            val whiteTokens = activeWhiteTokenNames.mapNotNull(::token)
+            val mainProgressTokens = mainProgressBlendTokenNames.mapNotNull(::token)
+            if (whiteTokens.isEmpty()) return@runCatching
+
+            val tokenType = loader.loadClass("miuix.theme.token.ColorBlendToken")
+            val bionicsType = loader.loadClass("miui.systemui.util.BionicsToken")
+            val backgroundStyle = loader.loadClass("miui.systemui.util.MiBackgroundStyle")
+            val styleInstance = backgroundStyle.getField("INSTANCE").get(null)
+            val activatedGlass = runCatching {
+                backgroundStyle.getMethod("getACTIVATED_GLASS_TOKEN").invoke(styleInstance)
+            }.getOrNull()
+            val volumeOpenGlass = runCatching {
+                backgroundStyle.getMethod("getVOLUMPANEL_COLLAPSED_OPEN_GLASS_TOKEN").invoke(styleInstance)
+            }.getOrNull()
+
+            backgroundStyle.declaredMethods.filter {
+                it.name == "setMiBackgroundStyle" && it.parameterTypes.getOrNull(1) == tokenType
+            }.forEach { applyStyle ->
+                val colorTokenIndexes = applyStyle.parameterTypes.indices.filter {
+                    it > 0 && applyStyle.parameterTypes[it] == tokenType
+                }
+                val bionicsTokenIndexes = applyStyle.parameterTypes.indices.filter {
+                    it > 0 && applyStyle.parameterTypes[it] == bionicsType
+                }
+                HookRegistry.intercept(api, applyStyle) { chain ->
+                    val view = chain.getArg(0) as? View
+                    if (view != null && main.looper.isCurrentThread && colorTokenIndexes.isNotEmpty()) {
+                        // In interpolation overloads setMiBackgroundStyle(view, fromColor, toColor, colorProgress,
+                        // fromBionics, toBionics, bionicsProgress, ...), toColor/toBionics are ALWAYS the ON/active
+                        // tokens even when progress == 0f (OFF)! Only mark active-white when the active token is
+                        // actually selected (single-token overload or interpolation progress >= 0.5f).
+                        val isInterpolated = colorTokenIndexes.size >= 2
+                        val colorProgress = if (isInterpolated) {
+                            (chain.getArg(colorTokenIndexes.last() + 1) as? Float) ?: 1f
+                        } else 1f
+                        val bionicsProgress = if (bionicsTokenIndexes.size >= 2) {
+                            (chain.getArg(bionicsTokenIndexes.last() + 1) as? Float) ?: 1f
+                        } else 1f
+                        val effectiveColor = if (isInterpolated && colorProgress < 0.5f) {
+                            chain.getArg(colorTokenIndexes.first())
+                        } else {
+                            chain.getArg(colorTokenIndexes.last())
+                        }
+                        val effectiveBionics = if (bionicsTokenIndexes.size >= 2 && bionicsProgress < 0.5f) {
+                            chain.getArg(bionicsTokenIndexes.first())
+                        } else {
+                            bionicsTokenIndexes.lastOrNull()?.let { chain.getArg(it) }
+                        }
+                        val isActiveWhite = (effectiveColor != null && whiteTokens.any { it === effectiveColor }) ||
+                            (effectiveBionics != null && (effectiveBionics === activatedGlass || effectiveBionics === volumeOpenGlass))
+                        if (isActiveWhite) {
+                            activeWhiteViews[view] = true
+                            activeWhiteBlendViews[view] = true
+                            managedViews.remove(view)
+                            originalProfiles.remove(view)
+                            runCatching { blurPipeline?.restore(view) }
+                            runCatching { blurPipeline?.ensureBlendViewBypassesSharedContainer(view) }
+                        } else {
+                            activeWhiteViews.remove(view)
+                        }
+                    }
+                    chain.proceed()
+                }
+            }
+
+            val blurCompat = loader.loadClass("miui.systemui.util.MiBlurCompat")
+            blurCompat.declaredMethods.filter {
+                it.name == "setMiBackgroundBlendColors" && tokenType in it.parameterTypes
+            }.forEach { applyBlend ->
+                val tokenIndexes = applyBlend.parameterTypes.indices.filter {
+                    applyBlend.parameterTypes[it] == tokenType
+                }
+                HookRegistry.intercept(api, applyBlend) { chain ->
+                    if (!main.looper.isCurrentThread || (blendTrackingDepth.get() ?: 0) > 0) {
+                        return@intercept chain.proceed()
+                    }
+                    blendTrackingDepth.set(1)
+                    try {
+                        val result = chain.proceed()
+                        val view = chain.getArg(0) as? View
+                        val token = tokenIndexes.lastOrNull()?.let { chain.getArg(it) }
+                        if (view != null) {
+                            if (token != null && whiteTokens.any { it === token }) {
+                                activeWhiteBlendViews[view] = true
+                                if (view !in managedViews) {
+                                    runCatching { blurPipeline?.ensureBlendViewBypassesSharedContainer(view) }
+                                }
+                            } else {
+                                activeWhiteBlendViews.remove(view)
+                                blurPipeline?.bypassedBlendViews?.remove(view)
+                            }
+                        }
+                        result
+                    } finally {
+                        blendTrackingDepth.set(0)
+                    }
+                }
+            }
+            activeWhitePluginLoaders[loader] = true
+        }
+    }
 
     private fun installHeadsUpTracking(api: XposedInterface, loader: ClassLoader) {
         val row = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")
@@ -814,7 +497,6 @@ internal object NotificationGlassHook {
                 val effect = loader.loadClass("com.android.systemui.statusbar.notification.style.vieweffect.$name")
                 val apply = effect.getDeclaredMethod("apply", Any::class.java, Context::class.java)
                 val clear = effect.getDeclaredMethod("clear", Any::class.java)
-
                 fun card(target: Any?): View? = runCatching {
                     background.invoke(injector.invoke(target)) as? View
                 }.getOrNull()
@@ -822,7 +504,7 @@ internal object NotificationGlassHook {
                 HookRegistry.intercept(api, apply) { chain ->
                     val view = if (main.looper.isCurrentThread) card(chain.getArg(0)) else null
                     if (view != null && view !in headsUpCards) {
-                        runCatching { cardBlur?.apply(view, false) }
+                        runCatching { blurPipeline?.restore(view) }
                         headsUpCards[view] = true
                     }
                     chain.proceed()
@@ -830,9 +512,8 @@ internal object NotificationGlassHook {
                 HookRegistry.intercept(api, clear) { chain ->
                     val view = if (main.looper.isCurrentThread) card(chain.getArg(0)) else null
                     if (view != null && view in headsUpCards) {
-                        runCatching { cardBlur?.apply(view, false) }
+                        runCatching { blurPipeline?.restore(view) }
                         headsUpCards.remove(view)
-                        floatingBackgroundRadii.remove(view)
                     }
                     chain.proceed()
                 }
@@ -841,6 +522,7 @@ internal object NotificationGlassHook {
     }
 
     fun install(api: XposedInterface, loader: ClassLoader) {
+        runCatching { installActiveWhiteTracking(api, loader) }
         runCatching { installHeadsUpTracking(api, loader) }
         val prefs = ConfigManager.hookPreferences()
         if (prefs != null) refreshSettings(prefs)
@@ -848,329 +530,179 @@ internal object NotificationGlassHook {
             View::class.java.getDeclaredMethod("setMiBackgroundBlurRadius", Integer.TYPE)
         }.getOrNull()
 
-        val method = View::class.java.getDeclaredMethod("setMiGlass", FloatArray::class.java)
-        HookRegistry.intercept(api, method) { chain ->
+        val setMiGlassMethod = View::class.java.getDeclaredMethod("setMiGlass", FloatArray::class.java)
+        HookRegistry.intercept(api, setMiGlassMethod) { chain ->
             val view = chain.thisObject as? View ?: return@intercept chain.proceed()
             val profile = chain.getArg(0) as? FloatArray
             if (profile?.size != 42 || !main.looper.isCurrentThread) {
-                if (main.looper.isCurrentThread && originals.remove(view) != null)
-                    runCatching { cardBlur?.apply(view, false) }
+                if (main.looper.isCurrentThread && managedViews.remove(view) != null) {
+                    dismissColors.remove(view)
+                    originalProfiles.remove(view)
+                    runCatching { blurPipeline?.restore(view) }
+                }
                 return@intercept chain.proceed()
             }
-            val kind = panelKind(view)
-            if (kind == null) return@intercept chain.proceed()
-            bypassedBlendViews.remove(view)
-            if (originals[view] !== profile) originals[view] = profile.copyOf()
+
+            // Ensure plugin-side active-white token tracking is installed for this ClassLoader.
+            val domain = GlassSurfacePolicy.panelKindForClass(view.javaClass.name)
+            if (domain != PanelKind.NOTIFICATION) {
+                installActiveWhiteTracking(api, view.context.classLoader)
+            }
+
+            val surface = classify(view, profile)
+            val kind = surface.panelKind
+            if (kind == null) {
+                // Active white highlight or secondary-panel inner box -> 100% NATIVE UNTOUCHED!
+                if (managedViews.remove(view) != null) {
+                    originalProfiles.remove(view)
+                    runCatching { blurPipeline?.restore(view) }
+                }
+                runCatching { blurPipeline?.ensureBlendViewBypassesSharedContainer(view) }
+                return@intercept chain.proceed()
+            }
+
+            managedViews[view] = surface
+            syncDismissColors(view, glassEnabled)
+            if (originalProfiles[view] !== profile) originalProfiles[view] = profile.copyOf()
+            blurPipeline?.bypassedBlendViews?.remove(view)
+
             val next = runCatching {
-                val active = glassEnabled
-                val material = if (active) panelMaterial(view, kind, profile) else null
+                if (!glassEnabled) return@runCatching profile
+                val canonical = canonicalBaseMaterial(view)?.let {
+                    if (it.size == 42 && it.all(Float::isFinite)) it.copyOf().also { copy ->
+                        // Always preserve the receiving view's live fade animation overallAlpha (slot 18).
+                        copy[18] = profile[18]
+                    } else null
+                } ?: profile
                 NotificationGlass.adjust(
-                    profile = material?.let { NotificationGlass.alignMaterial(profile, it) } ?: profile,
-                    percent = tintFor(kind),
+                    profile = refractLab.applyTo(canonical, view.resources.displayMetrics.density, native = canonical),
+                    percent = adjustmentFor(kind),
                     dark = android.content.res.Resources.getSystem().configuration.isNightModeActive,
-                    softenEdge = active,
                 )
             }.getOrDefault(profile)
+
             val result = if (next === profile) chain.proceed() else chain.proceed(arrayOf<Any?>(next))
-            runCatching { cardBlur?.apply(view, glassEnabled) }
+            runCatching { blurPipeline?.apply(view, surface, glassEnabled) }
             result
         }
 
         val refreshBlur = listOf("setMiGlassBlurRadius" to 2, "setMiBackgroundBlurRadius" to 1)
             .mapNotNull { (name, count) -> installBlur(api, name, count) }
 
-        // Capture ShadeBlendBlurControllerImpl singleton & hook ShadeBlurController$combinedBlurRatio$1
-        // + BlurProvider for true 120Hz Notification/ControlCenter ratios and smooth horizontal switches.
-        runCatching {
-            mStateFlowGetValue = runCatching {
-                loader.loadClass("kotlinx.coroutines.flow.StateFlow").getMethod("getValue")
-            }.getOrNull()
-            mLazyGet = runCatching {
-                loader.loadClass("dagger.Lazy").getMethod("get")
-            }.getOrNull()
+        backdrop.install(api, loader)
 
-            val blurCtrlClass = loader.loadClass("com.miui.systemui.shade.blur.ShadeBlurController")
-            mGetNotifBlurState = runCatching { blurCtrlClass.getMethod("getNotificationBlurRatioState") }.getOrNull()
-            mGetCtrlBlurState = runCatching { blurCtrlClass.getMethod("getControlCenterBlurRatioState") }.getOrNull()
-
-            val ctrlClass = loader.loadClass("com.miui.systemui.shade.blur.ShadeBlendBlurControllerImpl")
-            fShadeBlurController = runCatching { ctrlClass.getDeclaredField("shadeBlurController").apply { isAccessible = true } }.getOrNull()
-            fKeyguardDelegate = runCatching { ctrlClass.getDeclaredField("keyguardDelegate").apply { isAccessible = true } }.getOrNull()
-            fShadeWindowView = runCatching { ctrlClass.getDeclaredField("shadeWindowView").apply { isAccessible = true } }.getOrNull()
-            fNotifPanelView = runCatching { ctrlClass.getDeclaredField("notificationPanelView").apply { isAccessible = true } }.getOrNull()
-            fAppContext = runCatching { ctrlClass.getDeclaredField("applicationContext").apply { isAccessible = true } }.getOrNull()
-            fCombinedProvider = runCatching { ctrlClass.getDeclaredField("combinedBlurProvider").apply { isAccessible = true } }.getOrNull()
-            fNotifProvider = runCatching { ctrlClass.getDeclaredField("notificationBlurProvider").apply { isAccessible = true } }.getOrNull()
-            fCtrlProvider = runCatching { ctrlClass.getDeclaredField("controlCenterBlurProvider").apply { isAccessible = true } }.getOrNull()
-
-            val providerClass = loader.loadClass("com.miui.systemui.shade.blur.ShadeBlendBlurControllerImpl\$BlurProvider")
-            val viewField = providerClass.getDeclaredField("view").apply { isAccessible = true }
-            fProviderView = viewField
-
-            // Hook start() to reliably capture ShadeBlendBlurControllerImpl & register all 3 BlurProvider views.
-            runCatching {
-                val startMethod = ctrlClass.getDeclaredMethod("start")
-                HookRegistry.intercept(api, startMethod) { chain ->
-                    shadeController = chain.thisObject
-                    val res = chain.proceed()
-                    chain.thisObject?.let { registerAllProviderViews(it) }
-                    res
-                }
-            }
-
-            // Hook ShadeBlurController$combinedBlurRatio$1.invoke(notifRatio, ctrlRatio, isSwitching, switchProgress, cont)
-            // — fires at 120Hz for ALL unlocked & keyguard Notification pull-down, Control Center pull-down,
-            // AND horizontal Notification <-> Control Center swipes!
-            runCatching {
-                val combineClass = loader.loadClass("com.miui.systemui.shade.blur.ShadeBlurController\$combinedBlurRatio\$1")
-                val invokeMethod = combineClass.declaredMethods.firstOrNull {
-                    it.name == "invoke" && it.parameterTypes.size == 5
-                }
-                if (invokeMethod != null) {
-                    HookRegistry.intercept(api, invokeMethod) { chain ->
-                        val n = (chain.getArg(0) as? Number)?.toFloat()?.coerceIn(0f, 1f)
-                        val c = (chain.getArg(1) as? Number)?.toFloat()?.coerceIn(0f, 1f)
-                        val sw = chain.getArg(2) as? Boolean
-                        val sp = (chain.getArg(3) as? Number)?.toFloat()?.coerceIn(0f, 1f)
-                        if (n != null && c != null && sw != null && sp != null) {
-                            val applyState = {
-                                lastNotifRatio = n
-                                lastCtrlRatio = c
-                                lastIsSwitching = sw
-                                lastSwitchProgress = sp
-                                runCatching { syncCoverSheetAndBackdrop() }
-                            }
-                            if (main.looper.isCurrentThread) applyState() else main.post { applyState() }
-                        }
-                        chain.proceed()
-                    }
-                }
-            }
-
-            val setter = providerClass.getDeclaredMethod("setBlurRatio", Float::class.javaPrimitiveType)
-            HookRegistry.intercept(api, setter) { chain ->
-                if (main.looper.isCurrentThread) {
-                    val provider = chain.thisObject
-                    val ctrlObj = shadeController
-                    val kind = when {
-                        ctrlObj != null && provider === runCatching { fNotifProvider?.get(ctrlObj) }.getOrNull() ->
-                            ShadeProviderKind.NOTIFICATION
-                        ctrlObj != null && provider === runCatching { fCtrlProvider?.get(ctrlObj) }.getOrNull() ->
-                            ShadeProviderKind.CONTROL_CENTER
-                        else -> ShadeProviderKind.COMBINED
-                    }
-                    (viewField.get(provider) as? View)?.let { shadeViews[it] = kind }
-                    runCatching { pollShadeStateFromController() }
-                }
-                chain.proceed()
-            }
-
-            // Fallback capture of ShadeBlendBlurControllerImpl from BlendBackground.this$0.
-            runCatching {
-                val blendClass = loader.loadClass("com.miui.systemui.shade.blur.ShadeBlendBlurControllerImpl\$BlendBackground")
-                fBlendThis0 = runCatching { blendClass.getDeclaredField("this\$0").apply { isAccessible = true } }.getOrNull()
-                val applyBlend = blendClass.getDeclaredMethod("applyBlendColors")
-                HookRegistry.intercept(api, applyBlend) { chain ->
-                    if (shadeController == null) {
-                        val owner = runCatching { fBlendThis0?.get(chain.thisObject) }.getOrNull()
-                        if (owner != null) {
-                            shadeController = owner
-                            registerAllProviderViews(owner)
-                        }
-                    }
-                    chain.proceed()
-                }
-            }
-        }
-
-        // Redirect non-MiGlass Control Center blend views (specifically Brightness & Volume slider
-        // white progress fills using setMiViewBlurMode(1)) directly to NotificationShadeWindowView
-        // so they bypass our ControlCenterWindowViewImpl MiGlass container and fade cleanly like stock.
+        // Bypass our shared ControlCenterWindowViewImpl zero-radius MiGlass container for EVERY
+        // non-managed blend view inside Control Center (restoring stock HyperOS 4 behavior where
+        // ControlCenterWindowViewImpl has mode=0 and all blend views sample NotificationShadeWindowView).
         runCatching {
             val setVbm = View::class.java.getDeclaredMethod("setMiViewBlurMode", Integer.TYPE)
             HookRegistry.intercept(api, setVbm) { chain ->
                 val res = chain.proceed()
                 val view = chain.thisObject as? View
                 val vbm = chain.getArg(0) as? Int ?: 0
-                if (view != null && vbm > 0 && !applying && main.looper.isCurrentThread &&
-                    view !in originals && panelKind(view) == PanelKind.CONTROL_CENTER) {
-                    runCatching { cardBlur?.ensureBlendViewBypassesSharedContainer(view) }
+                if (view != null && vbm > 0 && blurPipeline?.applying != true && main.looper.isCurrentThread &&
+                    view !in managedViews) {
+                    runCatching { blurPipeline?.ensureBlendViewBypassesSharedContainer(view) }
                 }
                 res
             }
         }
 
-        // Prevent ROM tiles (e.g. ToggleSliderViewHolder) from re-pointing away from our
-        // shared panel blur container while independent/clear glass or Cover Sheet is active,
-        // and keep non-MiGlass Control Center blend views (slider progress bars) pointed at the
-        // stock NotificationShadeWindowView when the ROM passes null.
         runCatching {
             val choose = View::class.java.getDeclaredMethod("chooseBackgroundBlurContainer", View::class.java)
             HookRegistry.intercept(api, choose) { chain ->
                 val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                if (applying || !main.looper.isCurrentThread) {
-                    return@intercept chain.proceed()
-                }
-                if (view !in originals) {
+                val pipeline = blurPipeline ?: return@intercept chain.proceed()
+                if (pipeline.applying || !main.looper.isCurrentThread) return@intercept chain.proceed()
+
+                val surface = managedViews[view]
+                if (surface == null) {
                     if (chain.getArg(0) == null &&
-                        (view in bypassedBlendViews || panelKind(view) == PanelKind.CONTROL_CENTER) &&
-                        sharedContainers.keys.any { it.javaClass.name.contains("ControlCenter") }) {
-                        val stockShade = combinedShadeContainer()
-                        if (stockShade != null && view !in shadeViews && view !in sharedContainers) {
-                            bypassedBlendViews[view] = true
+                        pipeline.hasControlCenterSharedContainer() &&
+                        GlassSurfacePolicy.findSharedContainer(view)?.javaClass?.name?.contains("ControlCenter") == true) {
+                        val stockShade = backdrop.combinedShadeContainer()
+                        if (stockShade != null && view !in backdrop.shadeViews && !pipeline.isSharedContainer(view)) {
+                            pipeline.bypassedBlendViews[view] = true
                             return@intercept chain.proceed(arrayOf<Any?>(stockShade))
                         }
                     }
                     return@intercept chain.proceed()
                 }
-                // Always allow ROM to detach container (null) during close/fade-out transitions.
                 if (chain.getArg(0) == null) return@intercept chain.proceed()
-                val kind = panelKind(view) ?: return@intercept chain.proceed()
-                if (kind == PanelKind.VOLUME || view in headsUpCards) return@intercept chain.proceed()
-                val useCoverSheet = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
-                if (!useCoverSheet && tintFor(kind) >= 0 && backgroundBlurFor(kind) >= 100) {
+                if (surface.isFloatingWindow) return@intercept chain.proceed()
+                val kind = surface.panelKind ?: return@intercept chain.proceed()
+                val useCover = surface == GlassSurface.NOTIFICATION_CARD && backdrop.isCoverSheetActiveFor(view)
+                if (!useCover && tintFor(kind) >= 0 && backgroundBlurFor(kind) >= 100) {
                     return@intercept chain.proceed()
                 }
-                val shared = findSharedContainer(view) ?: return@intercept chain.proceed()
+                val shared = GlassSurfacePolicy.findSharedContainer(view) ?: return@intercept chain.proceed()
                 if (chain.getArg(0) === shared) chain.proceed() else chain.proceed(arrayOf<Any?>(shared))
             }
         }
 
-        // Remote preferences may dispatch several callbacks for one transaction. Read from the
-        // subscribed instance and commit only the newest values before the next frame.
-        val watched = setOf(ConfigManager.KEY_SHADE_BLUR, ConfigManager.KEY_NOTIFICATION_TINT,
-            ConfigManager.KEY_CONTROL_CENTER_BLUR, ConfigManager.KEY_CONTROL_CENTER_TINT,
-            ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP, ConfigManager.KEY_ENABLED)
-        val pending = java.util.concurrent.atomic.AtomicBoolean()
-        val rebindOnAttach = object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) {
-                v.removeOnAttachStateChangeListener(this)
-                originals[v]?.let { profile -> runCatching { method.invoke(v, profile) } }
-            }
-
-            override fun onViewDetachedFromWindow(v: View) = Unit
-        }
-        if (prefs != null) {
-            listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if ((key == null || key in watched) && pending.compareAndSet(false, true)) main.post {
-                    Choreographer.getInstance().postFrameCallback {
-                        pending.set(false)
-                        val started = SystemClock.uptimeMillis()
-                        val previousEnabled = glassEnabled
-                        val previousNotifTint = notifTint
-                        val previousCtrlTint = ctrlTint
-                        val previousNotifBlur = notifBlur
-                        val previousCtrlBlur = ctrlBlur
-                        val previousCover = lockscreenBackdrop
-                        refreshSettings(prefs)
-                        val enabledChanged = previousEnabled != glassEnabled
-                        val notifColor = enabledChanged || previousNotifTint != notifTint
-                        val ctrlColor = enabledChanged || previousCtrlTint != ctrlTint
-                        val notifChanged = notifColor || previousNotifBlur != notifBlur || previousCover != lockscreenBackdrop
-                        val ctrlChanged = ctrlColor || previousCtrlBlur != ctrlBlur
-                        if (!notifChanged && !ctrlChanged) return@postFrameCallback
-                        if (previousNotifBlur != notifBlur || previousCtrlBlur != ctrlBlur ||
-                            previousCover != lockscreenBackdrop) {
-                            runCatching { pollShadeStateFromController() }
-                        }
-                        runCatching {
-                            cardBlur?.restoreSharedContainers { container ->
-                                val name = container.javaClass.name
-                                (notifChanged && name.contains("Notification") && !isCoverSheetActive() &&
-                                    notifTint >= 0 && notifBlur == 100) ||
-                                    (ctrlChanged && name.contains("ControlCenter") && ctrlTint >= 0 && ctrlBlur == 100)
-                            }
-                        }
-                        refreshBlur.forEach { it(notifChanged, ctrlChanged) }
-                        var updated = 0
-                        originals.toList().forEach { (view, profile) ->
-                            val kind = panelKind(view) ?: return@forEach
-                            val notification = kind == PanelKind.NOTIFICATION
-                            if (!(if (notification) notifChanged else ctrlChanged)) return@forEach
-                            if (view.isAttachedToWindow) {
-                                if (if (notification) notifColor else ctrlColor) {
-                                    runCatching { method.invoke(view, profile) }
-                                } else {
-                                    runCatching { cardBlur?.apply(view, glassEnabled) }
-                                }
-                                updated++
-                            } else {
-                                view.removeOnAttachStateChangeListener(rebindOnAttach)
-                                view.addOnAttachStateChangeListener(rebindOnAttach)
-                            }
-                        }
-                        android.util.Log.i("SukaGlass", "updated=$updated notifications=$notifChanged " +
-                            "controlCenter=$ctrlChanged tint=$notifTint/$ctrlTint blur=$notifBlur/$ctrlBlur " +
-                            "elapsedMs=${SystemClock.uptimeMillis() - started}")
-                    }
-                }
-            }
-            prefs.registerOnSharedPreferenceChangeListener(listener)
-        }
+        installPreferenceListener(prefs, setMiGlassMethod, refreshBlur)
     }
 
     private fun installBlur(api: XposedInterface, name: String, count: Int): ((Boolean, Boolean) -> Unit)? {
         val method = runCatching {
             View::class.java.getDeclaredMethod(name, *Array(count) { Int::class.javaPrimitiveType!! })
         }.getOrNull() ?: return null
-        val radii = java.util.WeakHashMap<View, IntArray>()
+        val radii = if (count == 2) glassBaseRadii else java.util.WeakHashMap<View, IntArray>()
+
         HookRegistry.intercept(api, method) { chain ->
             val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-            if (applying || !main.looper.isCurrentThread || view in sharedContainers) {
+            val pipeline = blurPipeline
+            if (pipeline?.applying == true || !main.looper.isCurrentThread ||
+                (pipeline != null && pipeline.isSharedContainer(view))) {
                 return@intercept chain.proceed()
             }
-            val shadeKind = shadeViews[view]
+
+            // 1. Full-screen shade backdrop blur providers (Notification / Control Center / Combined).
+            val shadeKind = backdrop.shadeViews[view]
             if (shadeKind != null) {
                 val base = IntArray(count) { chain.getArg(it) as Int }
                 radii[view] = base
-                if (count == 1) shadeBaseRadii[view] = base
-                runCatching { cardBlur?.applyShadeScale(view) }
-                val scale = effectiveShadeScale(shadeKind)
+                if (count == 1) backdrop.shadeBaseRadii[view] = base
+                runCatching { pipeline?.applyShadeScale(view) }
+                val scale = backdrop.effectiveShadeScale(shadeKind)
                 if (scale >= 0.999f) return@intercept chain.proceed()
                 return@intercept chain.proceed(
                     Array<Any?>(count) { if (base[it] <= 0) base[it] else (base[it] * scale).roundToInt() },
                 )
             }
 
-            val kind = panelKind(view)
-            if (kind == null) return@intercept chain.proceed()
-
+            // 2. STRICT ISOLATION: ONLY modify views explicitly tracked in managedViews!
+            //    Every secondary-panel inner dark/white box, every active white tile/pill, and
+            //    every slider progress fill is NOT in managedViews and passes straight through!
+            val surface = managedViews[view] ?: return@intercept chain.proceed()
+            val kind = surface.panelKind ?: return@intercept chain.proceed()
             val base = IntArray(count) { chain.getArg(it) as Int }
             radii[view] = base
+
+            if (count == 2) {
+                val unifiedBase = (GlassBlurPipeline.UNIFIED_GLASS_BLUR_DP * view.resources.displayMetrics.density).roundToInt()
+                val scaled = if (unifiedBase <= 0) 0 else (unifiedBase * glassBlurScale(kind)).roundToInt()
+                return@intercept chain.proceed(Array<Any?>(count) { scaled })
+            }
+
+            // count == 1 (setMiBackgroundBlurRadius) on a managed MiGlass surface:
+            // Zero out redundant background blur when clear/independent glass or Cover Sheet is active.
             val tint = tintFor(kind)
-            if (kind == PanelKind.VOLUME && !isCompactVolumeCard(view) && view !in originals && count == 1) {
-                runCatching { cardBlur?.applyVolumeBackdrop(view) }
-            }
-            val floatingBlur = when {
-                view in headsUpCards -> notifBlur
-                kind == PanelKind.VOLUME && isCompactVolumeCard(view) -> ctrlBlur
-                else -> null
-            }
-            if (count == 1 && floatingBlur != null) {
-                floatingBackgroundRadii[view] = base[0]
-                val radius = NotificationGlass.radius(base[0], floatingBlur - 100, shade = true)
-                return@intercept if (radius == base[0]) chain.proceed()
-                    else chain.proceed(arrayOf<Any?>(radius))
-            }
-            val useCover = kind == PanelKind.NOTIFICATION && isCoverSheetActiveFor(view)
-            // MiGlass cards use setMiGlassBlurRadius exclusively; zero out redundant
-            // setMiBackgroundBlurRadius passes when clear/independent glass or Cover Sheet is active.
-            if (count == 1 && view in originals &&
-                (tint < 0 || useCover || (kind != PanelKind.VOLUME && backgroundBlurFor(kind) < 100))) {
+            val useCover = surface == GlassSurface.NOTIFICATION_CARD && backdrop.isCoverSheetActiveFor(view)
+            val shouldZero = tint < 0 || useCover || (!surface.isFloatingWindow && backgroundBlurFor(kind) < 100)
+            if (shouldZero) {
                 return@intercept chain.proceed(arrayOf<Any?>(0))
             }
-            val percent = tint.coerceIn(-100, 0)
-            if (percent >= 0) chain.proceed() else chain.proceed(
-                Array<Any?>(count) { NotificationGlass.radius(base[it], percent, shade = false) },
-            )
+            chain.proceed()
         }
+
         return { notificationChanged, controlChanged ->
             radii.toList().forEach { (view, base) ->
-                val affected = when (shadeViews[view]) {
+                val affected = when (backdrop.shadeViews[view]) {
                     ShadeProviderKind.COMBINED -> notificationChanged || controlChanged
                     ShadeProviderKind.NOTIFICATION -> notificationChanged
                     ShadeProviderKind.CONTROL_CENTER -> controlChanged
-                    null -> when (panelKind(view)) {
+                    null -> when (managedViews[view]?.panelKind) {
                         PanelKind.NOTIFICATION -> notificationChanged
                         PanelKind.CONTROL_CENTER, PanelKind.VOLUME -> controlChanged
                         null -> false
@@ -1183,55 +715,104 @@ internal object NotificationGlassHook {
         }
     }
 
-    private fun findSharedContainer(view: View): View? {
-        var fallback: View? = null
-        var node: View? = view.parent as? View
-        while (node != null) {
-            val name = node.javaClass.name
-            if (isSharedContainerClass(name)) return node
-            if (fallback == null && isFallbackContainerClass(name)) fallback = node
-            node = node.parent as? View
+    private fun installPreferenceListener(
+        prefs: SharedPreferences?,
+        setMiGlassMethod: java.lang.reflect.Method,
+        refreshBlur: List<(Boolean, Boolean) -> Unit>,
+    ) {
+        if (prefs == null) return
+        val watched = setOf(
+            ConfigManager.KEY_SHADE_BLUR,
+            ConfigManager.KEY_NOTIFICATION_TINT,
+            ConfigManager.KEY_CONTROL_CENTER_BLUR,
+            ConfigManager.KEY_CONTROL_CENTER_TINT,
+            ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP,
+            ConfigManager.KEY_ENABLED,
+        )
+        val pending = java.util.concurrent.atomic.AtomicBoolean()
+        val rebindOnAttach = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                v.removeOnAttachStateChangeListener(this)
+                originalProfiles[v]?.let { profile -> runCatching { setMiGlassMethod.invoke(v, profile) } }
+            }
+            override fun onViewDetachedFromWindow(v: View) = Unit
         }
-        return fallback
-    }
+        listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            val relevant = key == null || key in watched || key.startsWith(ConfigManager.KEY_REFRACT_LAB_PREFIX)
+            if (relevant && pending.compareAndSet(false, true)) main.post {
+                Choreographer.getInstance().postFrameCallback {
+                    pending.set(false)
+                    val started = SystemClock.uptimeMillis()
+                    val previousEnabled = glassEnabled
+                    val previousNotifTint = notifTint
+                    val previousCtrlTint = ctrlTint
+                    val previousNotifAdjustment = notifAdjustment
+                    val previousCtrlAdjustment = ctrlAdjustment
+                    val previousNotifLocalBlur = glassBlurScale(PanelKind.NOTIFICATION)
+                    val previousCtrlLocalBlur = glassBlurScale(PanelKind.CONTROL_CENTER)
+                    val previousNotifBlur = notifBlur
+                    val previousCtrlBlur = ctrlBlur
+                    val previousCover = lockscreenBackdrop
+                    val previousLab = refractLab
+                    refreshSettings(prefs)
 
-    internal fun isSharedContainerClass(name: String) =
-        name == "miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl" ||
-            name == "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout"
+                    val enabledChanged = previousEnabled != glassEnabled
+                    val labChanged = previousLab != refractLab
+                    val notifColor = enabledChanged || labChanged ||
+                        previousNotifAdjustment.coerceAtLeast(0) != notifAdjustment.coerceAtLeast(0)
+                    val ctrlColor = enabledChanged || labChanged ||
+                        previousCtrlAdjustment.coerceAtLeast(0) != ctrlAdjustment.coerceAtLeast(0)
+                    val notifRadii = enabledChanged || previousNotifTint != notifTint ||
+                        previousNotifLocalBlur != glassBlurScale(PanelKind.NOTIFICATION) ||
+                        previousNotifBlur != notifBlur || previousCover != lockscreenBackdrop
+                    val ctrlRadii = enabledChanged || previousCtrlTint != ctrlTint ||
+                        previousCtrlLocalBlur != glassBlurScale(PanelKind.CONTROL_CENTER) ||
+                        previousCtrlBlur != ctrlBlur
+                    val notifChanged = notifColor || notifRadii
+                    val ctrlChanged = ctrlColor || ctrlRadii
+                    if (!notifChanged && !ctrlChanged) return@postFrameCallback
 
-    internal fun isFallbackContainerClass(name: String) =
-        name == "com.miui.systemui.controlcenter.container.ControlCenterContainer" ||
-            name == "com.android.systemui.shade.NotificationPanelView"
+                    if (previousNotifBlur != notifBlur || previousCtrlBlur != ctrlBlur ||
+                        previousCover != lockscreenBackdrop) {
+                        runCatching { backdrop.pollShadeStateFromController() }
+                    }
+                    runCatching {
+                        blurPipeline?.restoreSharedContainers { container ->
+                            val name = container.javaClass.name
+                            (notifRadii && name.contains("Notification") && !backdrop.isCoverSheetActive() &&
+                                notifTint >= 0 && notifBlur == 100) ||
+                                (ctrlRadii && name.contains("ControlCenter") && ctrlTint >= 0 && ctrlBlur == 100)
+                        }
+                    }
+                    if (notifRadii || ctrlRadii) refreshBlur.forEach { it(notifRadii, ctrlRadii) }
 
-    private fun panelKind(view: View): PanelKind? {
-        if (view in headsUpCards) return PanelKind.NOTIFICATION
-        var node: View? = view
-        while (node != null) {
-            panelKindForClass(node.javaClass.name)?.let { return it }
-            node = node.parent as? View
-        }
-        if (!view.isAttachedToWindow) {
-            Throwable().stackTrace.forEach { frame ->
-                panelKindForClass(frame.className)?.let { return it }
+                    var updated = 0
+                    originalProfiles.toList().forEach { (view, profile) ->
+                        val surface = managedViews[view] ?: return@forEach
+                        val kind = surface.panelKind ?: return@forEach
+                        val isNotif = kind == PanelKind.NOTIFICATION
+                        if (!(if (isNotif) notifChanged else ctrlChanged)) return@forEach
+                        if (view.isAttachedToWindow) {
+                            if (if (isNotif) notifColor else ctrlColor) {
+                                runCatching { setMiGlassMethod.invoke(view, profile) }
+                            } else {
+                                runCatching { blurPipeline?.apply(view, surface, glassEnabled) }
+                            }
+                            updated++
+                        } else {
+                            view.removeOnAttachStateChangeListener(rebindOnAttach)
+                            view.addOnAttachStateChangeListener(rebindOnAttach)
+                        }
+                    }
+                    android.util.Log.i(
+                        "SukaGlass",
+                        "updated=$updated notif=$notifChanged ctrl=$ctrlChanged profile=${refractLab.profile} " +
+                            "adj=$notifAdjustment/$ctrlAdjustment blur=$notifBlur/$ctrlBlur " +
+                            "elapsedMs=${SystemClock.uptimeMillis() - started}",
+                    )
+                }
             }
         }
-        return null
+        prefs.registerOnSharedPreferenceChangeListener(listener)
     }
-
-    internal fun panelKindForClass(name: String): PanelKind? = when {
-        isVolumeClass(name) -> PanelKind.VOLUME
-        isControlCenterClass(name) -> PanelKind.CONTROL_CENTER
-        isNotificationClass(name) -> PanelKind.NOTIFICATION
-        else -> null
-    }
-
-    internal fun isVolumeClass(name: String) = name.startsWith("com.android.systemui.miui.volume.") ||
-        name.startsWith("com.android.systemui.volume.")
-
-    internal fun isControlCenterClass(name: String) = name.startsWith("miui.systemui.controlcenter.") ||
-        name.startsWith("com.miui.systemui.controlcenter.")
-
-    internal fun isNotificationClass(name: String) = name.startsWith("com.android.systemui.statusbar.notification.")
-
-    internal fun isPanelClass(name: String) = panelKindForClass(name) != null
 }

@@ -1,9 +1,219 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
+import io.github.suzukinatsume.monoiconglass.hook.glass.GlassSurface
+import io.github.suzukinatsume.monoiconglass.hook.glass.GlassSurfacePolicy
 import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationGlassTest {
+    @Test fun dismissButtonUsesNotificationGlassEvenOutsideTheStack() {
+        val policy = io.github.suzukinatsume.monoiconglass.hook.glass.GlassSurfacePolicy
+        val name = "com.miui.systemui.widget.CircleAndTickAnimView"
+        assertTrue(policy.isDismissButton(name))
+        assertFalse(policy.isDismissButton("com.miui.systemui.widget.OtherView"))
+        assertEquals(PanelKind.NOTIFICATION, policy.classifyNames(
+            name, null, listOf("com.android.systemui.shade.NotificationPanelView"),
+            false, false, false, false, FloatArray(42).apply { this[14] = 1f },
+        ).panelKind)
+    }
+
+    @Test
+    fun nativeActiveHighlightsAndSecondaryInnerBoxesAreStrictlyIgnored() {
+        val activeProfile = FloatArray(42).apply {
+            this[11] = 1f; this[12] = 1f; this[13] = 1f; this[14] = 1.4f; this[18] = 1f
+        }
+        val inactiveProfile = FloatArray(42).apply {
+            this[11] = 1f; this[12] = 1f; this[13] = 1f; this[14] = 0.1f; this[18] = 1f
+        }
+
+        // 1. Active white tiles in Control Center L1 are IGNORED (100% native)
+        assertEquals(
+            GlassSurface.IGNORED,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView",
+                entryName = null,
+                ancestorClasses = listOf("miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = activeProfile,
+            ),
+        )
+        // Inactive L1 tiles ARE managed
+        assertEquals(
+            GlassSurface.CONTROL_CENTER_L1,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView",
+                entryName = null,
+                ancestorClasses = listOf("miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+
+        // 2. Control Center L2 outer big glass box ("大框") IS managed, inner sub-boxes are IGNORED
+        assertEquals(
+            GlassSurface.CONTROL_CENTER_L2_OUTER,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "miui.systemui.controlcenter.panel.secondary.DetailToView",
+                entryName = "content_bg",
+                ancestorClasses = listOf("miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+        assertEquals(
+            GlassSurface.IGNORED,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "android.widget.FrameLayout",
+                entryName = "more_settings_btn",
+                ancestorClasses = listOf(
+                    "miui.systemui.controlcenter.panel.secondary.DetailToView",
+                    "miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl",
+                ),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = true,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+
+        // 3. Narrow Volume Panel: inactive slider & DND circle ARE managed; active Mute circle is IGNORED
+        assertEquals(
+            GlassSurface.VOLUME_COMPACT,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "android.view.View",
+                entryName = "volume_column_slider_bg_glass",
+                ancestorClasses = listOf("com.android.systemui.miui.volume.VolumePanelView"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+        assertEquals(
+            GlassSurface.IGNORED,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "android.view.View",
+                entryName = "miui_standard_btn",
+                ancestorClasses = listOf("com.android.systemui.miui.volume.MiuiRingerModeLayout"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = activeProfile,
+            ),
+        )
+
+        // 4. Expanded Wide Volume Panel: ONLY outer ExpandBlurFrameLayout is managed; inner sliders/circles IGNORED
+        assertEquals(
+            GlassSurface.VOLUME_EXPANDED_OUTER,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "com.android.systemui.miui.volume.widget.ExpandBlurFrameLayout",
+                entryName = "miui_volume_dialog_expand_bg",
+                ancestorClasses = listOf("com.android.systemui.miui.volume.VolumePanelView"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+        assertEquals(
+            GlassSurface.IGNORED,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "android.view.View",
+                entryName = "volume_column_slider_bg_glass",
+                ancestorClasses = listOf("com.android.systemui.miui.volume.widget.ExpandBlurFrameLayout"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = true,
+                isVolumeExpanded = true,
+                profile = inactiveProfile,
+            ),
+        )
+
+        // 5. Heads-Up notification and Clear-All button always align to Notification Center
+        assertEquals(
+            GlassSurface.NOTIFICATION_HEADSUP,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "com.android.systemui.statusbar.notification.row.NotificationBackgroundView",
+                entryName = null,
+                ancestorClasses = emptyList(),
+                isHeadsUp = true,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+        assertEquals(
+            GlassSurface.NOTIFICATION_CARD,
+            GlassSurfacePolicy.classifyNames(
+                selfClass = "com.miui.systemui.widget.CircleAndTickAnimView",
+                entryName = "dismiss_view",
+                ancestorClasses = listOf("com.android.systemui.shade.NotificationPanelView"),
+                isHeadsUp = false,
+                isTrackedActiveWhite = false,
+                hasManagedOuterAncestor = false,
+                isVolumeExpanded = false,
+                profile = inactiveProfile,
+            ),
+        )
+    }
+    @Test fun activeWhiteTokensCoverDetailPanelsAndNativeSliderFills() {
+        val tokens = NotificationGlassHook.activeWhiteTokenNames
+        for (name in listOf(
+            "CC_SLIDER_GLASS_BLEND_COLORS",
+            "VC_PROGRESS_GLASS",
+            "VC_PROGRESS_CC_GLASS",
+            "VC_PROGRESS_CC_MAIN_GLASS",
+            "VC_PROGRESS_EXPANDED_GLASS",
+            "CC_TILE_ON_BLEND_COLORS",
+            "CC_MIPLAY_PANEL_ACTIVE_BIONICS_COLORS",
+            "CC_BRIGHTNESS_PANEL_ACTIVE_BIONICS_COLORS",
+            "CC_DETAIL_PANEL_LIST_ISSELECTED_BLEND_COLORS",
+            "CC_DETAIL_PANEL_TILE_ON_BLEND_COLORS",
+        )) assertTrue(name, name in tokens)
+        for (name in listOf(
+            "CC_DETAIL_PANEL_BACKGROUND_BLEND_COLORS",
+            "CC_DETAIL_PANEL_MORE_BUTTON_BLEND_COLORS_CLASSIC",
+            "CC_DETAIL_PANEL_MORE_BUTTON_PRESSED_BLEND_COLORS",
+            "CC_DETAIL_PANEL_SLIDER_BACKGROUND_BLEND_COLORS",
+            "_CC_DETAIL_PANEL_SLIDER_BACKGROUND_BLEND_COLORS_BIONICS",
+            "_CC_DETAIL_PANEL_SLIDER_BACKGROUND_BLEND_COLORS_CLASSIC",
+            "CC_DETAIL_PANEL_SLIDER_BLEND_COLORS",
+            "CC_DETAIL_PANEL_SLIDER_BLEND_COLORS_CLASSIC",
+            "_CC_DETAIL_PANEL_SLIDER_BLEND_COLORS_BIONICS",
+        )) assertFalse(name, name in tokens)
+    }
+
+    @Test fun stockShadeRedirectsOnlyMainPanelProgressTokens() {
+        val tokens = NotificationGlassHook.mainProgressBlendTokenNames
+        assertEquals(setOf(
+            "CC_SLIDER_GLASS_BLEND_COLORS",
+            "VC_PROGRESS_CC_GLASS",
+            "VC_PROGRESS_CC_MAIN_GLASS",
+        ), tokens)
+        for (name in listOf(
+            "VC_PROGRESS_GLASS",
+            "VC_PROGRESS_EXPANDED_GLASS",
+            "CC_BRIGHTNESS_PANEL_ACTIVE_BIONICS_COLORS",
+            "CC_DETAIL_PANEL_LIST_ISSELECTED_BLEND_COLORS",
+            "CC_DETAIL_PANEL_TILE_ON_BLEND_COLORS",
+        )) assertFalse(name, name in tokens)
+        assertTrue(tokens.all { it in NotificationGlassHook.activeWhiteTokenNames })
+    }
+
     @Test fun captureResolutionTracksOnlyTheVisiblePanel() {
         assertEquals(.25f, NotificationGlass.visibleTextureScale(1f, .25f, 0f, 1f), 0f)
         assertEquals(1f, NotificationGlass.visibleTextureScale(1f, .25f, 1f, 0f), 0f)

@@ -24,10 +24,13 @@ object ConfigManager {
     internal const val KEY_ENABLED = "enabled"
     internal const val KEY_GLASS = "glass_mode"
     internal const val KEY_SHADE_BLUR = "shade_blur_percent"
-    internal const val KEY_NOTIFICATION_TINT = "notification_glass_tint"
+    internal const val KEY_NOTIFICATION_TINT = "notification_glass_preset_tint"
     internal const val KEY_CONTROL_CENTER_BLUR = "control_center_blur_percent"
-    internal const val KEY_CONTROL_CENTER_TINT = "control_center_glass_tint"
+    internal const val KEY_CONTROL_CENTER_TINT = "control_center_glass_preset_tint"
     internal const val KEY_NOTIFICATION_LOCKSCREEN_BACKDROP = "notification_lockscreen_backdrop"
+    internal const val KEY_REFRACT_LAB_PREFIX = "refract_lab_"
+    internal const val KEY_REFRACT_LAB_ENABLED = "refract_lab_enabled"
+    internal const val KEY_REFRACT_LAB_PROFILE = "refract_lab_profile"
     internal const val KEY_SYSTEM_ACCENT = "system_accent"
     internal const val KEY_APP_ACCENT = "synced_app_accent"
     internal const val KEY_ICON_TINT_HUE = "icon_tint_hue"
@@ -42,7 +45,7 @@ object ConfigManager {
         KEY_NOTIFICATION_TINT, KEY_SHADE_BLUR,
         KEY_CONTROL_CENTER_TINT, KEY_CONTROL_CENTER_BLUR, KEY_NOTIFICATION_LOCKSCREEN_BACKDROP,
         KEY_LANGUAGE, KEY_FORCE_ICON_SYNC,
-    )
+    ) + GlassRefractionLab.allPrefKeys
 
     private const val LANGUAGE_SYSTEM = "system"
     private const val REFRESH_INTERVAL_MS = 1_000L
@@ -397,6 +400,26 @@ object ConfigManager {
 
     internal fun setNotificationLockscreenBackdrop(value: Boolean) =
         writeUiPreference(KEY_NOTIFICATION_LOCKSCREEN_BACKDROP, value)
+
+    // ── Soft-glass refraction parameter tuning lab ────────────────────
+
+    internal fun setGlassProfile(profile: GlassRefractionLab.Profile) =
+        writeUiPreference(KEY_REFRACT_LAB_PROFILE, profile.name)
+
+    internal fun refractLabInt(param: GlassRefractionLab.Param): Int =
+        readUiInt(param.prefKey, param.defaultInt).coerceIn(param.minInt, param.maxInt)
+
+    internal fun setRefractLabInt(param: GlassRefractionLab.Param, value: Int) =
+        writeUiPreference(param.prefKey, value.coerceIn(param.minInt, param.maxInt))
+
+    internal fun refractLabSnapshotFromUi(): GlassRefractionLab.Snapshot {
+        val profile = GlassRefractionLab.Profile.fromStored(readUiString(KEY_REFRACT_LAB_PROFILE, ""),
+            readUiBoolean(KEY_REFRACT_LAB_ENABLED, true))
+        val values = if (profile == GlassRefractionLab.Profile.MANUAL) {
+            GlassRefractionLab.params.associate { it.id to refractLabInt(it) }
+        } else emptyMap()
+        return GlassRefractionLab.Snapshot(profile, values)
+    }
 
     internal fun notificationLockscreenBackdropForHooks(): Boolean {
         if (!isEnabled()) return false
