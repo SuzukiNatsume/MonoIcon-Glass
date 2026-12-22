@@ -15,13 +15,15 @@ import android.widget.ImageView
 import android.widget.TextView
 import io.github.libxposed.api.XposedInterface
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
+import io.github.suzukinatsume.monoiconglass.config.IconTint
 import io.github.suzukinatsume.monoiconglass.hook.SettingsTargets.Page
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
+import io.github.suzukinatsume.monoiconglass.theme.render.IconTintFilter
 import java.util.WeakHashMap
 import java.util.zip.ZipFile
 
 internal object SettingsIconHooks {
-    private data class Screen(val page: Page, val mode: GlassMode, val night: Boolean)
+    private data class Screen(val page: Page, val mode: GlassMode, val night: Boolean, val tint: IconTint?)
     private val screens = WeakHashMap<Activity, Screen>()
     private val savedBackgrounds = WeakHashMap<ImageView, Drawable>()
     private val assets = mutableMapOf<String, Bitmap>()
@@ -41,10 +43,12 @@ internal object SettingsIconHooks {
                 runCatching {
                     if (host.packageName != pkg || !ConfigManager.isEnabled()) return@runCatching
                     val page = SettingsTargets.page(pkg, host.javaClass.name) ?: return@runCatching
-                    val mode = ConfigManager.glassAppearanceForHooks().resolve(host) ?: return@runCatching
+                    val appearance = ConfigManager.glassAppearanceForHooks()
+                    val mode = appearance.resolve(host) ?: return@runCatching
+                    val tint = if (appearance.isTinted) ConfigManager.iconTintForHooks() else null
                     val night = (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
-                    screens[host] = Screen(page, mode, night)
+                    screens[host] = Screen(page, mode, night, tint)
                 }
                 if (previous != screens[host]) host.window?.decorView?.invalidate()
                 chain.proceed()
@@ -72,10 +76,21 @@ internal object SettingsIconHooks {
                     }
                     val variant = if (screen.mode == GlassMode.LIGHT && !screen.night) "LIGHT_DAY" else screen.mode.name
                     val path = "assets/menu/${variant}_$key.png"
-                    val bitmap = assets.getOrPut(path) {
+                    val filter = IconTintFilter.create(screen.tint, screen.mode)
+                    val cacheKey = if (filter != null) "$path#${screen.tint?.renderKey}" else path
+                    val bitmap = assets.getOrPut(cacheKey) {
                         val zip = archive.value
                         val entry = checkNotNull(zip.getEntry(path)) { "Missing menu asset $path" }
-                        zip.getInputStream(entry).use { checkNotNull(BitmapFactory.decodeStream(it)) }
+                        val decoded = zip.getInputStream(entry).use { checkNotNull(BitmapFactory.decodeStream(it)) }
+                        if (filter == null) decoded else {
+                            val copy = decoded.copy(Bitmap.Config.ARGB_8888, true)
+                            val pixels = IntArray(copy.width * copy.height)
+                            copy.getPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
+                            filter.apply(pixels)
+                            copy.setPixels(pixels, 0, copy.width, 0, 0, copy.width, copy.height)
+                            decoded.recycle()
+                            copy
+                        }
                     }
                     val cw = view.width - view.paddingLeft - view.paddingRight
                     val ch = view.height - view.paddingTop - view.paddingBottom

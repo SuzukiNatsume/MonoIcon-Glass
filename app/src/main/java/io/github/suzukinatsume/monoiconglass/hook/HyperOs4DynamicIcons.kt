@@ -8,6 +8,7 @@ import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeIconZip
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMask
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassTile
+import io.github.suzukinatsume.monoiconglass.theme.render.IconTintFilter
 import io.github.suzukinatsume.monoiconglass.theme.render.mix
 import io.github.suzukinatsume.monoiconglass.theme.render.y
 import org.w3c.dom.Element
@@ -26,7 +27,7 @@ internal object HyperOs4DynamicIcons {
     class Catalog private constructor(private val zip: ZipFile?) : AutoCloseable {
         override fun close() { zip?.close() }
 
-        fun generate(pkg: String, mode: GlassMode, workDir: File): Map<String, File> {
+        fun generate(pkg: String, mode: GlassMode, workDir: File, tint: IconTintFilter? = null): Map<String, File> {
             val resources = zip ?: return emptyMap()
             val prefix = "${ThemeIconZip.LAYER_ANIMATING}$pkg/"
             val configEntry = resources.getEntry("${prefix}config.xml") ?: return emptyMap()
@@ -48,7 +49,7 @@ internal object HyperOs4DynamicIcons {
                 require(bounds.outWidth == layout.originalWidth && bounds.outHeight == layout.originalHeight) {
                     "ROM backdrop does not cover the icon viewport"
                 }
-                writeAssets(pkg, mode, workDir, resources, layout)
+                writeAssets(pkg, mode, workDir, resources, layout, tint)
             } catch (error: Exception) {
                 logw("GlassIcon.Dynamic", "Cannot convert ROM dynamic icon for $pkg", error)
                 emptyMap()
@@ -75,6 +76,7 @@ internal object HyperOs4DynamicIcons {
 
     private fun writeAssets(
         pkg: String, mode: GlassMode, workDir: File, zip: ZipFile, layout: DynamicIconLayout.Flattened,
+        tint: IconTintFilter?,
     ): Map<String, File> {
         val dir = File(workDir, pkg)
         check(dir.mkdirs() || dir.isDirectory)
@@ -82,7 +84,8 @@ internal object HyperOs4DynamicIcons {
         return buildMap {
             val manifest = File(dir, "manifest.xml")
             if (mode != GlassMode.COLOR_DARK) {
-                DynamicIconLayout.tintText(layout.manifest, GlassTile.clearInk(mode, .5f))
+                val ink = GlassTile.clearInk(mode, .5f)
+                DynamicIconLayout.tintText(layout.manifest, tint?.color(ink) ?: ink)
             }
             DynamicIconLayout.write(layout.manifest, manifest)
             put("${prefix}manifest.xml", manifest)
@@ -90,7 +93,9 @@ internal object HyperOs4DynamicIcons {
             val empty = GlassMask(8, IntArray(64), IntArray(64), IntArray(64), false, false,
                 false, false, false, 1f)
             val contour by lazy { GlassTile.render(empty, GlassMode.COLOR_DARK, layout.width, layout.height) }
-            writePng(plate, GlassTile.render(empty, mode, layout.width, layout.height), layout.width, layout.height)
+            val platePixels = GlassTile.render(empty, mode, layout.width, layout.height)
+            tint?.apply(platePixels)
+            writePng(plate, platePixels, layout.width, layout.height)
             put("${prefix}glass_plate.png", plate)
             for ((name, sourcePath) in layout.assets) {
                 val entry = requireNotNull(zip.getEntry(sourcePath))
@@ -106,6 +111,7 @@ internal object HyperOs4DynamicIcons {
                     val pixels = IntArray(width * height)
                     bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
                     val styled = styleLayer(pixels, mode)
+                    tint?.apply(styled)
                     if (name in layout.clipToViewport && width == layout.originalWidth && height == layout.originalHeight) {
                         clipCenteredArtwork(styled, width, height, contour, layout.width, layout.height)
                     }

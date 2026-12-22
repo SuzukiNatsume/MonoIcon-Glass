@@ -7,7 +7,15 @@ import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import java.time.LocalTime
 
 internal enum class GlassAppearance {
-    ORIGINAL, DARK, CLEAR_LIGHT, CLEAR_DARK, AUTO_WALLPAPER, AUTO_TIME;
+    ORIGINAL, DARK, CLEAR_LIGHT, CLEAR_DARK, AUTO_WALLPAPER, AUTO_TIME, TINTED_LIGHT, TINTED_DARK;
+
+    val isTinted: Boolean get() = this == TINTED_LIGHT || this == TINTED_DARK
+
+    fun iconSet(mode: GlassMode?): ThemeIconSet? = when (this) {
+        TINTED_LIGHT -> ThemeIconSet.TINTED_LIGHT
+        TINTED_DARK -> ThemeIconSet.TINTED_DARK
+        else -> ThemeIconSet.entries.firstOrNull { !it.tinted && it.mode == mode }
+    }
 
     fun resolve(context: Context, hour: Int = LocalTime.now().hour): GlassMode? {
         val wallpaperIsDark = if (this == AUTO_WALLPAPER) {
@@ -23,8 +31,8 @@ internal enum class GlassAppearance {
     fun resolve(hour: Int, wallpaperIsDark: Boolean?, systemNight: Boolean): GlassMode? = when (this) {
         ORIGINAL -> null
         DARK -> GlassMode.COLOR_DARK
-        CLEAR_LIGHT -> GlassMode.LIGHT
-        CLEAR_DARK -> GlassMode.DARK
+        CLEAR_LIGHT, TINTED_LIGHT -> GlassMode.LIGHT
+        CLEAR_DARK, TINTED_DARK -> GlassMode.DARK
         AUTO_WALLPAPER -> if (wallpaperIsDark ?: systemNight) GlassMode.DARK else GlassMode.LIGHT
         AUTO_TIME -> if (isDay(hour)) GlassMode.LIGHT else GlassMode.DARK
     }
@@ -48,4 +56,9 @@ internal enum class GlassAppearance {
             else -> entries.firstOrNull { it.preferenceId == id }
         }
     }
+}
+
+internal enum class ThemeIconSet(val mode: GlassMode, val tinted: Boolean = false) {
+    COLOR_DARK(GlassMode.COLOR_DARK), LIGHT(GlassMode.LIGHT), DARK(GlassMode.DARK),
+    TINTED_LIGHT(GlassMode.LIGHT, tinted = true), TINTED_DARK(GlassMode.DARK, tinted = true),
 }

@@ -8,7 +8,11 @@ import android.graphics.drawable.DrawableWrapper
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.VectorDrawable
 
-internal class GlassDrawable(private val source: GlassMask, private val mode: GlassMode) : Drawable() {
+internal class GlassDrawable(
+    private val source: GlassMask,
+    private val mode: GlassMode,
+    private val tint: IconTintFilter? = null,
+) : Drawable() {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var cached: Bitmap? = null
     override fun setAlpha(alpha: Int) { paint.alpha = alpha; invalidateSelf() }
@@ -21,7 +25,7 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
         val w = bounds.width()
         val h = bounds.height()
         val image = cached?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(
-            GlassTile.render(source, mode, w, h), w, h, Bitmap.Config.ARGB_8888
+            GlassTile.render(source, mode, w, h).also { tint?.apply(it) }, w, h, Bitmap.Config.ARGB_8888
         ).also { cached = it }
         canvas.drawBitmap(image, null, bounds, paint)
     }
@@ -39,10 +43,10 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
         // Classification and framing thresholds were calibrated on the original 2x192 grid.
         private const val ANALYSIS_SIZE = 384
 
-        fun fallback(size: Int, mode: GlassMode): GlassDrawable =
-            requireNotNull(from(AndroidFallback.drawable(), size, mode))
+        fun fallback(size: Int, mode: GlassMode, tint: IconTintFilter? = null): GlassDrawable =
+            requireNotNull(from(AndroidFallback.drawable(), size, mode, tint))
 
-        fun from(raw: Drawable, outputSize: Int, mode: GlassMode): GlassDrawable? {
+        fun from(raw: Drawable, outputSize: Int, mode: GlassMode, tint: IconTintFilter? = null): GlassDrawable? {
             val size = ANALYSIS_SIZE
             val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             // Gravity and absolute insets use the adaptive drawable's intrinsic viewport.
@@ -96,9 +100,9 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                     val detailed = Sampling.fit(framed, detailSize).copy(
                         color = colors, coverage = IntArray(colors.size) { colors[it] ushr 24 },
                     )
-                    return GlassDrawable(detailed, mode)
+                    return GlassDrawable(detailed, mode, tint)
                 }
-                return GlassDrawable(framed, mode)
+                return GlassDrawable(framed, mode, tint)
             }
             try {
                 if (raw is AdaptiveIconDrawable) {
@@ -126,7 +130,7 @@ internal class GlassDrawable(private val source: GlassMask, private val mode: Gl
                     val glyph = read(mono, extra)
                     GlassMask.analyze(glyph, size)?.let { return render(mono, extra, glyph, it) }
                 }
-                return GlassMask.contained(pixels, size)?.let { GlassDrawable(it.framed(mode), mode) }
+                return GlassMask.contained(pixels, size)?.let { GlassDrawable(it.framed(mode), mode, tint) }
             } finally {
                 vectorImage?.recycle()
                 image.recycle()

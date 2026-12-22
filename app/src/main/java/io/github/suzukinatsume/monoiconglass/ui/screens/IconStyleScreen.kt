@@ -2,7 +2,7 @@
 // Source revision: 2fe188310309bd7a7c9b5a80beed6f14469c6cd2.
 package io.github.suzukinatsume.monoiconglass.ui.screens
 
-import android.widget.Toast
+import android.content.SharedPreferences
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.runtime.Composable
@@ -47,22 +48,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
+import io.github.suzukinatsume.monoiconglass.config.IconTint
 import io.github.suzukinatsume.monoiconglass.config.SystemAccent
-import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveInstaller
+import io.github.suzukinatsume.monoiconglass.hook.AccentSyncService
+import io.github.suzukinatsume.monoiconglass.hook.HyperOs4ThemeSync
+import io.github.suzukinatsume.monoiconglass.hook.UserThemeOperation
+import io.github.suzukinatsume.monoiconglass.theme.render.IconTintFilter
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSnapshot
 import io.github.suzukinatsume.monoiconglass.theme.wallpaper.WallpaperSourceRepository
 import io.github.suzukinatsume.monoiconglass.ui.LocalStrings
 import io.github.suzukinatsume.monoiconglass.ui.UiLanguage
-import io.github.suzukinatsume.monoiconglass.ui.restartSettingsHosts
 import io.github.suzukinatsume.monoiconglass.ui.uiLanguage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -111,20 +114,75 @@ fun IconStyleScreen(
                 UiLanguage.ENGLISH -> en
             }
             val context = LocalContext.current.applicationContext
+            val operation by UserThemeOperation.busy.collectAsState()
+            val service by ConfigManager.serviceState.collectAsState()
+            val controlsEnabled = operation == null && service != null && ConfigManager.isEnabledFromUi()
 
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
-                val labels = listOf("Original", "Dark", "Clear Light", "Clear Dark", "Auto Wallpaper", "Auto Time")
+                val labels = listOf("Original", "Dark", "Clear Light", "Clear Dark", "Auto Wallpaper", "Auto Time", "Tinted Light", "Tinted Dark")
                 OverlayDropdownPreference(
                     title = label("玻璃外观", "ガラスの外観", "Glass appearance"),
                     items = labels,
                     selectedIndex = glassAppearance.ordinal,
                     startAction = { IconStylePreferenceIcon(Icons.Rounded.Style) },
                     modifier = Modifier.testTag("glass-mode"),
+                    enabled = controlsEnabled,
                     onSelectedIndexChange = { index ->
-                        glassAppearance = GlassAppearance.entries[index]
-                        ConfigManager.setGlassAppearance(glassAppearance)
+                        val choice = GlassAppearance.entries[index]
+                        if (HyperOs4ThemeSync.requestAppearance(context, choice)) glassAppearance = choice
                     },
                 )
+                if (glassAppearance.isTinted) {
+                    val savedTint = rememberIconTint()
+                    var tint by remember(savedTint) { mutableStateOf(savedTint) }
+                    DisposableEffect(Unit) {
+                        onDispose { IconTint.setPreview(null) }
+                    }
+                    fun commitTint() {
+                        IconTint.setPreview(null)
+                        if (!HyperOs4ThemeSync.requestIconTint(context, tint)) tint = IconTint.read(context)
+                    }
+                    IconStyleSlider(
+                        title = label("图标色相", "アイコンの色相", "Icon hue"),
+                        summary = label("两种 Tinted 图标共用这组配色。", "2 種類の Tinted アイコンで同じ配色を使用します。", "Both Tinted icon sets share this palette."),
+                        icon = Icons.Rounded.Colorize,
+                        value = tint.hue,
+                        startLabel = "0°",
+                        endLabel = "360°",
+                        tag = "desktop-icon-hue",
+                        onValueChange = {
+                            tint = tint.copy(hue = it)
+                            IconTint.setPreview(tint)
+                        },
+                        onValueChangeFinished = ::commitTint,
+                        enabled = controlsEnabled,
+                        maximum = 360,
+                        unit = "°",
+                        swatchArgb = IconTint.hueColorArgb(tint.hue),
+                    )
+                    IconStyleSlider(
+                        title = label("图标着色强度", "アイコンの着色の強さ", "Icon tint strength"),
+                        summary = label("松手后同步当前图标集。", "スライダーを離すと使用中のセットを同期します。", "Release to sync the current icon set."),
+                        icon = Icons.Rounded.Style,
+                        value = tint.strength,
+                        startLabel = "0%",
+                        endLabel = "100%",
+                        tag = "desktop-icon-strength",
+                        onValueChange = {
+                            tint = tint.copy(strength = it)
+                            IconTint.setPreview(tint)
+                        },
+                        onValueChangeFinished = ::commitTint,
+                        enabled = controlsEnabled,
+                    )
+                }
+                TextButton(
+                    text = label("增量更新当前图标集", "現在のアイコンセットを差分更新", "Update current icon set incrementally"),
+                    enabled = controlsEnabled && glassAppearance != GlassAppearance.ORIGINAL,
+                    onClick = { HyperOs4ThemeSync.requestIconSetUpdate(context, HyperOs4ThemeSync.IconUpdate.INCREMENTAL_SET) },
+                    modifier = Modifier.fillMaxWidth().testTag("icon-update-current"),
+                )
+                IconUpdateProgress(language)
             }
 
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
@@ -209,54 +267,15 @@ fun IconStyleScreen(
             }
 
             val currentAccent by ConfigManager.systemAccent.collectAsState()
-            var applyingAccent by remember { mutableStateOf(false) }
+            val accentSyncStatus by AccentSyncService.status.collectAsState()
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
                 SystemAccentCardContent(
                     selected = currentAccent,
-                    applying = applyingAccent,
+                    status = accentSyncStatus,
                     language = language,
-                    onSelect = { accent ->
-                        if (applyingAccent) return@SystemAccentCardContent
-                        ConfigManager.setSystemAccent(accent)
-                        applyingAccent = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching {
-                                    val count = ThemeArchiveInstaller.applySystemAccent(context, accent)
-                                    val refreshed = restartSettingsHosts()
-                                    count to refreshed
-                                }
-                            }
-                            applyingAccent = false
-                            result.onSuccess { (count, refreshed) ->
-                                val msg = when (language) {
-                                    UiLanguage.CHINESE -> if (accent == SystemAccent.BLUE) {
-                                        if (refreshed) "已恢复系统默认蓝并同步 Google 应用" else "已恢复系统默认蓝"
-                                    } else {
-                                        "已同步 ${count} 个系统应用与 Google 应用强调色"
-                                    }
-                                    UiLanguage.JAPANESE -> if (accent == SystemAccent.BLUE) {
-                                        "標準ブルーへ戻し、Google アプリと同期しました"
-                                    } else {
-                                        "${count} 個のシステムアプリと Google アプリに適用しました"
-                                    }
-                                    UiLanguage.ENGLISH -> if (accent == SystemAccent.BLUE) {
-                                        "Restored system blue and synced Google apps"
-                                    } else {
-                                        "Applied accent to $count system apps and Google apps"
-                                    }
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }.onFailure { err ->
-                                val msg = when (language) {
-                                    UiLanguage.CHINESE -> "应用强调色失败：${err.message ?: "需要 Root 权限"}"
-                                    UiLanguage.JAPANESE -> "アクセントカラーの適用に失敗しました"
-                                    UiLanguage.ENGLISH -> "Failed to apply accent: ${err.message ?: "Root required"}"
-                                }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
+                    enabled = controlsEnabled,
+                    onSelect = AccentSyncService::select,
+                    onSyncApps = { AccentSyncService.start(context) },
                 )
             }
         }
@@ -280,6 +299,19 @@ internal fun GlobalIconStylePreview() {
 }
 
 @Composable
+private fun rememberIconTint(): IconTint {
+    val context = LocalContext.current.applicationContext
+    val tint by produceState(IconTint.read(context), context) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> value = IconTint.read(context) }
+        val prefs = IconTint.preferences(context)
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        value = IconTint.read(context)
+        awaitDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return tint
+}
+
+@Composable
 private fun GlassIconStylePreview(appearance: GlassAppearance) {
     val context = LocalContext.current
     val wallpaper by WallpaperSourceRepository.state.collectAsState()
@@ -294,9 +326,13 @@ private fun GlassIconStylePreview(appearance: GlassAppearance) {
         }
     }
     val resolved = remember(context, appearance, hour, systemNight, wallpaper) { appearance.resolve(context, hour) }
+    val savedTint = if (appearance.isTinted) rememberIconTint() else null
+    val liveTint by IconTint.preview.collectAsState()
+    val tint = if (appearance.isTinted) (liveTint ?: savedTint) else null
+    val filter = remember(resolved, tint) { resolved?.let { IconTintFilter.create(tint, it) } }
     IconStylePreview(
-        previewKey = "glass:${resolved?.name ?: "original"}",
-        loadExamples = { ctx -> IconStylePreviewRepository.loadGlassExamples(ctx, resolved) },
+        previewKey = "glass:${resolved?.name ?: "original"}:${tint?.renderKey.orEmpty()}",
+        loadExamples = { ctx -> IconStylePreviewRepository.loadGlassExamples(ctx, resolved, filter) },
         modifier = Modifier.padding(horizontal = PageSpacing.gutter).padding(top = 12.dp, bottom = 12.dp),
     )
 }
@@ -316,21 +352,38 @@ internal fun IconStyleSlider(
     enabled: Boolean = true,
     minimum: Int = 0,
     centerLabel: String? = null,
+    maximum: Int = 100,
+    unit: String = "%",
+    swatchArgb: Int? = null,
 ) {
     BasicComponent(
         title = title,
         summary = summary,
         startAction = { IconStylePreferenceIcon(icon) },
         endActions = {
-            Text("$value%", color = MiuixTheme.colorScheme.onSurfaceVariantActions)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (swatchArgb != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(Color(swatchArgb))
+                            .border(1.dp, MiuixTheme.colorScheme.outline, CircleShape),
+                    )
+                }
+                Text("$value$unit", color = MiuixTheme.colorScheme.onSurfaceVariantActions)
+            }
         },
         bottomAction = {
             Column {
                 Slider(
                     value = value.toFloat(),
-                    onValueChange = { onValueChange(it.roundToInt().coerceIn(minimum, 100)) },
+                    onValueChange = { onValueChange(it.roundToInt().coerceIn(minimum, maximum)) },
                     onValueChangeFinished = onValueChangeFinished,
-                    valueRange = minimum.toFloat()..100f,
+                    valueRange = minimum.toFloat()..maximum.toFloat(),
                     steps = 0,
                     enabled = enabled,
                     modifier = Modifier.testTag(tag).semantics {
@@ -338,7 +391,7 @@ internal fun IconStyleSlider(
                         if (!enabled) disabled()
                         setProgress { target ->
                             if (!enabled) return@setProgress false
-                            onValueChange(target.roundToInt().coerceIn(minimum, 100))
+                            onValueChange(target.roundToInt().coerceIn(minimum, maximum))
                             onValueChangeFinished()
                             true
                         }
@@ -366,9 +419,11 @@ internal fun IconStylePreferenceIcon(icon: ImageVector) {
 @Composable
 private fun SystemAccentCardContent(
     selected: SystemAccent,
-    applying: Boolean,
+    status: AccentSyncService.Status,
     language: UiLanguage,
+    enabled: Boolean,
     onSelect: (SystemAccent) -> Unit,
+    onSyncApps: () -> Unit,
 ) {
     val title = when (language) {
         UiLanguage.CHINESE -> "系统强调色"
@@ -380,19 +435,27 @@ private fun SystemAccentCardContent(
         UiLanguage.JAPANESE -> selected.labelJa
         UiLanguage.ENGLISH -> selected.labelEn
     }
-    val statusText = if (applying) {
-        when (language) {
-            UiLanguage.CHINESE -> "正在同步…"
-            UiLanguage.JAPANESE -> "適用中…"
-            UiLanguage.ENGLISH -> "Applying…"
+    val syncStatus = when (status) {
+        AccentSyncService.Status.SYNCED -> when (language) {
+            UiLanguage.CHINESE -> "应用强调色已同步"
+            UiLanguage.JAPANESE -> "アプリに同期済み"
+            UiLanguage.ENGLISH -> "App accent synced"
         }
-    } else {
-        selectedName
-    }
-    val summary = when (language) {
-        UiLanguage.CHINESE -> "独立于图标设置：同步全部 HyperOS 系统应用、控制中心及类原生 / Google 系应用强调色，无需重启 SystemUI"
-        UiLanguage.JAPANESE -> "アイコン設定とは独立：HyperOS システムアプリ・コントロールセンター・Google アプリに SystemUI 再起動なしで即時反映"
-        UiLanguage.ENGLISH -> "Independent of icon settings: syncs HyperOS system apps, Control Center, and Material You / Google apps without restarting SystemUI"
+        AccentSyncService.Status.PENDING -> when (language) {
+            UiLanguage.CHINESE -> "应用强调色待手动同步"
+            UiLanguage.JAPANESE -> "アプリへの同期を待機中"
+            UiLanguage.ENGLISH -> "App accent waiting to sync"
+        }
+        AccentSyncService.Status.SYNCING -> when (language) {
+            UiLanguage.CHINESE -> "正在后台同步应用强调色…"
+            UiLanguage.JAPANESE -> "バックグラウンドで同期中…"
+            UiLanguage.ENGLISH -> "Syncing app accent in the background…"
+        }
+        AccentSyncService.Status.FAILED -> when (language) {
+            UiLanguage.CHINESE -> "应用强调色同步失败，可重试"
+            UiLanguage.JAPANESE -> "同期できませんでした。再試行できます"
+            UiLanguage.ENGLISH -> "App accent sync failed. Try again."
+        }
     }
     val cardBg = MiuixTheme.colorScheme.surfaceContainer
 
@@ -413,7 +476,7 @@ private fun SystemAccentCardContent(
                 color = MiuixTheme.colorScheme.onSurface,
             )
             Text(
-                text = statusText,
+                text = selectedName,
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
@@ -443,7 +506,7 @@ private fun SystemAccentCardContent(
                             else Modifier,
                         )
                         .clickable(
-                            enabled = !applying,
+                            enabled = enabled,
                             role = Role.RadioButton,
                             onClickLabel = label,
                         ) { onSelect(accent) }
@@ -465,9 +528,44 @@ private fun SystemAccentCardContent(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = summary,
+            text = syncStatus,
+            modifier = Modifier.testTag("system-accent-sync-status"),
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
+        Spacer(Modifier.height(8.dp))
+        TextButton(
+            text = when (language) {
+                UiLanguage.CHINESE -> "同步到应用"
+                UiLanguage.JAPANESE -> "アプリに同期"
+                UiLanguage.ENGLISH -> "Sync to apps"
+            },
+            onClick = onSyncApps,
+            enabled = enabled && status != AccentSyncService.Status.SYNCING,
+            modifier = Modifier.fillMaxWidth().testTag("system-accent-sync-apps"),
+        )
+
     }
+}
+
+@Composable
+internal fun IconUpdateProgress(language: UiLanguage) {
+    val progress by UserThemeOperation.progress.collectAsState()
+    val current = progress ?: return
+    fun text(zh: String, ja: String, en: String) = when (language) {
+        UiLanguage.CHINESE -> zh
+        UiLanguage.JAPANESE -> ja
+        UiLanguage.ENGLISH -> en
+    }
+    val message = when (current.label) {
+        "queued" -> text("等待同步", "同期を待機中", "Waiting to sync")
+        "catalog" -> text("检查已安装应用", "インストール済みアプリを確認中", "Checking installed apps")
+        "rendering" -> text("图标集", "アイコンセット", "Icon set") +
+            " ${current.set}/${current.sets} · ${current.done}/${current.total}"
+        "installing" -> text("正在安装图标", "アイコンを適用中", "Installing icons")
+        "complete" -> text("图标更新完成", "アイコンの更新完了", "Icon update complete")
+        else -> text("图标更新失败", "アイコンの更新に失敗", "Icon update failed")
+    }
+    Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("icon-update-progress"),
+        style = MiuixTheme.textStyles.footnote1, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
 }

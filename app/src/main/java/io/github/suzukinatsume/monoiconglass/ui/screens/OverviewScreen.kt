@@ -82,6 +82,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import io.github.suzukinatsume.monoiconglass.hook.UserThemeOperation
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -236,7 +237,6 @@ private fun SettingsScopePreference(language: UiLanguage) {
 @Composable
 private fun LauncherIconRefreshPreference(moduleEnabled: Boolean, switching: Boolean, labels: HomeLabels) {
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
     val service by ConfigManager.serviceState.collectAsStateWithLifecycle()
     val conflict by HyperOs4ThemeSync.conflict.collectAsStateWithLifecycle()
     var forceSync by remember { mutableStateOf(ConfigManager.forceIconSync()) }
@@ -250,38 +250,27 @@ private fun LauncherIconRefreshPreference(moduleEnabled: Boolean, switching: Boo
             forceSync = it
         },
     )
-    var requesting by remember { mutableStateOf(false) }
-    ArrowPreference(
-        title = labels.refreshLauncherIcons,
-        summary = when {
-            service == null -> labels.refreshNeedsLsposed
-            !moduleEnabled -> labels.refreshNeedsModule
-            paused -> labels.refreshPaused
-            else -> null
-        },
-        startAction = {
-            Icon(
-                Icons.Rounded.Refresh,
-                contentDescription = null,
-                modifier = Modifier.padding(end = 6.dp),
-                tint = colorScheme.onBackground,
-            )
-        },
-        modifier = Modifier.testTag("home-refresh-launcher-icons"),
-        enabled = service != null && moduleEnabled && !switching && !paused && !requesting,
-        onClick = {
-            requesting = true
-            scope.launch {
-                try {
-                    val accepted = withContext(Dispatchers.IO) { HyperOs4ThemeSync.requestIconRefresh(context) }
-                    val message = if (accepted) labels.refreshRequested else labels.refreshFailed
-                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                } finally {
-                    requesting = false
-                }
-            }
-        },
+    val operation by UserThemeOperation.busy.collectAsState()
+    val language = LocalStrings.current.uiLanguage
+    val available = service != null && moduleEnabled && !switching && !paused && operation == null
+    fun text(zh: String, ja: String, en: String) = when (language) {
+        UiLanguage.CHINESE -> zh
+        UiLanguage.JAPANESE -> ja
+        UiLanguage.ENGLISH -> en
+    }
+    TextButton(
+        text = text("全量更新全部图标", "すべてのアイコンを再生成", "Rebuild all icon sets"),
+        enabled = available,
+        onClick = { HyperOs4ThemeSync.requestIconSetUpdate(context, HyperOs4ThemeSync.IconUpdate.FULL_ALL) },
+        modifier = Modifier.fillMaxWidth().testTag("icon-update-all-full"),
     )
+    TextButton(
+        text = text("增量更新全部图标", "すべてのアイコンを差分更新", "Update all icon sets incrementally"),
+        enabled = available,
+        onClick = { HyperOs4ThemeSync.requestIconSetUpdate(context, HyperOs4ThemeSync.IconUpdate.INCREMENTAL_ALL) },
+        modifier = Modifier.fillMaxWidth().testTag("icon-update-all-incremental"),
+    )
+    IconUpdateProgress(language)
 }
 
 /** KernelSU's intrinsic card, clipped corner icon and text offsets. */

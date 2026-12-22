@@ -30,6 +30,9 @@ class HyperOs4ThemeJob : JobService() {
                             jobFinished(params, true)
                             break
                         }
+                        if (HyperOs4ThemeSync.hasPendingStyle(applicationContext)) {
+                            HyperOs4ThemeSync.finishManualUpdate(applicationContext, false)
+                        }
                         logw(TAG, "Theme sync batch reached its delivery limit. The next sync will reconcile all launcher apps.")
                     }
                     batch.forEach { params.completeWork(it) }
@@ -55,6 +58,11 @@ class HyperOs4ThemeJob : JobService() {
     companion object {
         private const val TAG = "MonoIcon.Theme"
         private const val MAX_DELIVERIES = 3
-        private val executor = Executors.newSingleThreadExecutor { Thread(it, "MonoIcon-ThemeArchive") }
+        private val executor = Executors.newSingleThreadExecutor { task ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                task.run()
+            }, "MonoIcon-ThemeArchive")
+        }
     }
 }

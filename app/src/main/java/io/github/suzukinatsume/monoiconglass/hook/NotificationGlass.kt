@@ -206,7 +206,20 @@ internal object NotificationGlassHook {
         }.getOrDefault(false)
     }
 
-    private val compactVolumeGlassIds = setOf("volume_column_slider", "volume_column_slider_bg_glass")
+    private val compactVolumeGlassIds = setOf(
+        "volume_column_slider",
+        "volume_column_slider_bg_glass",
+        "miui_standard_btn",
+        "bg_blur",
+    )
+    private val compactVolumeRingerIds = setOf("miui_standard_btn", "bg_blur")
+    private val compactVolumeRingerCards = java.util.WeakHashMap<View, Boolean>()
+
+    private fun isCompactVolumeRingerButton(view: View): Boolean = compactVolumeRingerCards.getOrPut(view) {
+        view.id != View.NO_ID && runCatching {
+            view.resources.getResourceEntryName(view.id) in compactVolumeRingerIds
+        }.getOrDefault(false)
+    }
     private val attachWatched = java.util.WeakHashMap<View, Boolean>()
     private var applying = false
 
@@ -331,8 +344,10 @@ internal object NotificationGlassHook {
                     setBlurTypeIfChanged(container, if (clearMode) 2 else state.blurType)
                 } else {
                     setPass.invoke(container, true)
-                    // Type 2 forces libhwui mBBF->mBlurScale = 1.0 (full 1:1 sharpness) and mMinInterval = 0ns (120Hz).
-                    setBlurTypeIfChanged(container, if (clearMode) 2 else state.blurType)
+                    // Keep the Control Center's capture scheduler. Type 2 removes the
+                    // platform interval and repeatedly resamples the full window during interaction.
+                    val forceUnthrottled = clearMode && !container.javaClass.name.contains("ControlCenter")
+                    setBlurTypeIfChanged(container, if (forceUnthrottled) 2 else state.blurType)
                     runCatching { disableContainBelow?.invoke(container, clearMode) }
                     setPassScaleIfChanged(
                         container,
@@ -522,7 +537,8 @@ internal object NotificationGlassHook {
                     setGlass.invoke(view, r, r)
                     setMode.invoke(view, 1)
                     setPass.invoke(view, !useCoverSheet)
-                    setBlurTypeIfChanged(view, if (clearMode) 2 else state.blurType)
+                    val forceUnthrottled = clearMode && kind != PanelKind.CONTROL_CENTER
+                    setBlurTypeIfChanged(view, if (forceUnthrottled) 2 else state.blurType)
                     runCatching { disableContainBelow?.invoke(view, !useCoverSheet && clearMode) }
                     if (!useCoverSheet) {
                         setPassScaleIfChanged(
@@ -759,7 +775,7 @@ internal object NotificationGlassHook {
     private val controlCenterMaterials = java.util.WeakHashMap<ClassLoader, FloatArray>()
     private val notificationMaterials = java.util.WeakHashMap<android.content.res.Resources, FloatArray>()
 
-    private fun panelMaterial(view: View, kind: PanelKind): FloatArray? = runCatching {
+    private fun panelMaterial(view: View, kind: PanelKind, profile: FloatArray): FloatArray? = runCatching {
         when {
             view in headsUpCards -> notificationMaterials.getOrPut(view.resources) {
                 val resources = view.resources
@@ -772,6 +788,11 @@ internal object NotificationGlassHook {
                 }
             }
             kind == PanelKind.VOLUME && isCompactVolumeCard(view) -> {
+                // Keep active (bright white) Mute / DND button fill intact, matching active
+                // Control Center tiles, while aligning inactive dark buttons to Control Center glass.
+                if (isCompactVolumeRingerButton(view) && profile.size == 42 && profile[14] >= 0.55f) {
+                    return@runCatching null
+                }
                 val loader = view.context.classLoader
                 controlCenterMaterials.getOrPut(loader) {
                     val style = loader.loadClass("miui.systemui.util.MiBackgroundStyle")
@@ -842,7 +863,7 @@ internal object NotificationGlassHook {
             if (originals[view] !== profile) originals[view] = profile.copyOf()
             val next = runCatching {
                 val active = glassEnabled
-                val material = if (active) panelMaterial(view, kind) else null
+                val material = if (active) panelMaterial(view, kind, profile) else null
                 NotificationGlass.adjust(
                     profile = material?.let { NotificationGlass.alignMaterial(profile, it) } ?: profile,
                     percent = tintFor(kind),

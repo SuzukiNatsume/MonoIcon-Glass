@@ -12,6 +12,8 @@ import android.os.Looper
 import androidx.core.content.edit
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
 import io.github.suzukinatsume.monoiconglass.config.GlassAppearance
+import io.github.suzukinatsume.monoiconglass.config.IconTint
+import io.github.suzukinatsume.monoiconglass.config.ThemeIconSet
 import io.github.suzukinatsume.monoiconglass.logging.logw
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveConflictException
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeArchiveFailureKind
@@ -44,6 +46,14 @@ internal object HyperOs4ThemeSync {
     private const val RECOVER = "recover"
     private const val ADOPT = "adopt"
     private const val PREFS = "hyperos4-theme-sync"
+    enum class IconUpdate { SWITCH, FULL_ALL, INCREMENTAL_ALL, INCREMENTAL_SET }
+    private const val PENDING_STYLE = "pendingStyle"
+    private const val PENDING_UPDATE = "pendingIconSetUpdate"
+    private const val COMPLETED_ICON_SETS = "completedIconSets"
+    private const val INSTALLED_SET = "installedPreparedSet"
+    private val styleLock = Any()
+    @Volatile private var lastStyleRequest = 0L
+    private const val STYLE_QUIET_MS = 800L
     private const val PENDING_ICON_REFRESH = "pendingIconRefresh"
     private const val APPLY_PHASE = "applyPhase"
     private val gate = IconApplyGate()
@@ -53,14 +63,22 @@ internal object HyperOs4ThemeSync {
     private val applyScope = CoroutineScope(Dispatchers.IO)
 
     fun applyPrepared(ticket: ApplyState, onResult: (Boolean) -> Unit) {
-        if (!gate.claim(ticket)) return
+        if (!UserThemeOperation.acquire(UserThemeOperation.Kind.ICONS)) return
+        if (!gate.claim(ticket)) {
+            UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
+            return
+        }
         applyScope.launch {
-            val success = synchronized(transactionLock) {
-                if (applyState.value != ticket.copy(phase = ApplyPhase.APPLYING)) return@launch
-                restartSystemUi().also {
-                    if (it) lastSwitchAt = android.os.SystemClock.elapsedRealtime()
-                    gate.finish(ticket, it)
+            val success = try {
+                synchronized(transactionLock) {
+                    if (applyState.value != ticket.copy(phase = ApplyPhase.APPLYING)) return@launch
+                    restartSystemUi().also {
+                        if (it) lastSwitchAt = android.os.SystemClock.elapsedRealtime()
+                        gate.finish(ticket, it)
+                    }
                 }
+            } finally {
+                UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
             }
             Handler(Looper.getMainLooper()).post { onResult(success) }
         }
@@ -68,7 +86,11 @@ internal object HyperOs4ThemeSync {
 
     /** Manually restarts SystemUI at any time, independently of icon preparation or accent switches. */
     fun restartSystemUiNow(onResult: (Boolean) -> Unit) {
-        if (!mutableRestartingSystemUi.compareAndSet(false, true)) return
+        if (!UserThemeOperation.acquire(UserThemeOperation.Kind.ICONS)) return
+        if (!mutableRestartingSystemUi.compareAndSet(false, true)) {
+            UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
+            return
+        }
         applyScope.launch {
             val success = try {
                 synchronized(transactionLock) {
@@ -81,6 +103,7 @@ internal object HyperOs4ThemeSync {
                 }
             } finally {
                 mutableRestartingSystemUi.value = false
+                UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
             }
             Handler(Looper.getMainLooper()).post { onResult(success) }
         }
@@ -104,17 +127,23 @@ internal object HyperOs4ThemeSync {
         mutableStatus.value = prefs.getString("status", "waiting") ?: "waiting"
         mutableConflict.value = prefs.getBoolean("conflict", false)
         mutableRecoverable.value = prefs.getBoolean("recoverable", false)
+        if (prefs.contains(PENDING_STYLE) && UserThemeOperation.acquire(UserThemeOperation.Kind.ICONS)) {
+            UserThemeOperation.show("queued")
+        }
         ConfigManager.addOnConfigChangedListener { key ->
             val moduleSwitch = key == "enabled"
-            if (key != "ui_language" && key != "notification_icons" && key != ConfigManager.KEY_SYSTEM_ACCENT &&
+            if (key != "ui_language" && key != "notification_icons" && key != ConfigManager.KEY_SYSTEM_ACCENT && key != ConfigManager.KEY_APP_ACCENT &&
+                key != ConfigManager.KEY_ICON_TINT_HUE && key != ConfigManager.KEY_ICON_TINT_STRENGTH &&
                 key != ConfigManager.KEY_SHADE_BLUR &&
                 key != ConfigManager.KEY_NOTIFICATION_TINT &&
                 key != ConfigManager.KEY_CONTROL_CENTER_BLUR &&
                 key != ConfigManager.KEY_CONTROL_CENTER_TINT &&
                 key != ConfigManager.KEY_NOTIFICATION_LOCKSCREEN_BACKDROP &&
                 (ConfigManager.xposedService() != null || moduleSwitch && !ConfigManager.isEnabledFromUi())) {
-                enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE,
-                    foreground = key != null)
+                when {
+                    key == ConfigManager.KEY_GLASS -> prepareStyle(app)
+                    else -> enqueue(app, if (moduleSwitch) MODULE_SWITCH else STYLE, foreground = key != null)
+                }
             }
         }
         WallpaperSourceRepository.addListener {
@@ -123,13 +152,73 @@ internal object HyperOs4ThemeSync {
                 enqueue(app, STYLE)
             }
         }
+        AccentSyncService.init(app)
         if (ConfigManager.xposedService() != null) enqueue(app, STYLE)
+    }
+
+    fun requestAppearance(context: Context, appearance: GlassAppearance): Boolean {
+        if (ConfigManager.xposedService() == null || !ConfigManager.isEnabledFromUi() ||
+            appearance == ConfigManager.glassAppearance() ||
+            !UserThemeOperation.acquire(UserThemeOperation.Kind.ICONS)) return false
+        ConfigManager.setGlassAppearance(appearance) // The registered listener enqueues SWITCH.
+        if (hasPendingStyle(context)) return true
+        UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
+        return false
+    }
+
+    fun requestIconSetUpdate(context: Context, update: IconUpdate): Boolean {
+        if (ConfigManager.xposedService() == null || !ConfigManager.isEnabledFromUi() ||
+            (update == IconUpdate.INCREMENTAL_SET && ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL) ||
+            !UserThemeOperation.acquire(UserThemeOperation.Kind.ICONS)) return false
+        return prepareStyle(context, update)
+    }
+
+    fun requestIconTint(context: Context, tint: IconTint): Boolean {
+        if (ConfigManager.xposedService() == null || !ConfigManager.isEnabledFromUi() ||
+            !ConfigManager.glassAppearance().isTinted) return false
+        val previous = IconTint.read(context)
+        if (previous == tint || !UserThemeOperation.acquire(UserThemeOperation.Kind.ICONS)) return false
+        IconTint.write(context, tint)
+        if (previous.renderKey != tint.renderKey) return prepareStyle(context)
+        UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
+        return true
+    }
+
+    private fun prepareStyle(context: Context, update: IconUpdate = IconUpdate.SWITCH): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        synchronized(styleLock) {
+            lastStyleRequest = android.os.SystemClock.elapsedRealtime()
+            prefs.edit {
+                putString(PENDING_STYLE, UUID.randomUUID().toString())
+                putString(PENDING_UPDATE, update.name)
+                remove(COMPLETED_ICON_SETS)
+            }
+            gate.prepare()
+            UserThemeOperation.show("queued")
+        }
+        return enqueue(context, STYLE, foreground = true).also { if (!it) finishManualUpdate(context, false) }
+    }
+
+    fun finishManualUpdate(context: Context, success: Boolean) {
+        synchronized(styleLock) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+                remove(PENDING_STYLE)
+                remove(PENDING_UPDATE)
+                remove(COMPLETED_ICON_SETS)
+            }
+            if (!success) gate.complete(applyState.value, false)
+            UserThemeOperation.show(if (success) "complete" else "failed")
+            UserThemeOperation.release(UserThemeOperation.Kind.ICONS)
+        }
     }
 
     // After JobScheduler's bounded retry window, the next event (or return from a root
     // permission prompt) must reconcile all packages, including the failed batch.
     fun needsReconcile(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("needsScan", false)
+
+    fun hasPendingStyle(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(PENDING_STYLE)
 
     fun markForReconcile(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).save { putBoolean("needsScan", true) }
@@ -146,7 +235,7 @@ internal object HyperOs4ThemeSync {
     fun requestIconRefresh(context: Context): Boolean =
         HyperOs4Environment.isSupported(context) && ConfigManager.isEnabledFromUi() &&
             ConfigManager.xposedService() != null && (!conflict.value || ConfigManager.forceIconSync()) &&
-            enqueue(context, REFRESH_ICONS, foreground = true)
+            requestIconSetUpdate(context, IconUpdate.INCREMENTAL_ALL)
 
     fun enqueue(
         context: Context,
@@ -284,13 +373,40 @@ internal object HyperOs4ThemeSync {
     fun run(context: Context, intents: List<Intent>, active: () -> Boolean): Boolean =
         synchronized(transactionLock) {
             if (!active()) return false
-            val ticket = applyState.value
-            ThemeArchiveInstaller.withSession(context) { sync(context, intents, active, ticket) }.also {
-                if (active() && (!it || conflict.value)) gate.complete(ticket, false)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            // The queue is persisted before waiting. A burst of choices renders only
+            // after the last input, and a newer request can stop an obsolete render.
+            while (prefs.contains(PENDING_STYLE) && active()) {
+                val wait = STYLE_QUIET_MS - (android.os.SystemClock.elapsedRealtime() - lastStyleRequest)
+                if (wait <= 0L) break
+                Thread.sleep(wait)
             }
+            if (!active()) return false
+            val style = prefs.getString(PENDING_STYLE, null)
+            val ticket = applyState.value
+            fun current() = active() && prefs.getString(PENDING_STYLE, null) == style
+            val requests = if (style != null && intents.none { it.action == STYLE }) intents + Intent(STYLE) else intents
+            val update = if (style != null) prefs.getString(PENDING_UPDATE, null)?.let {
+                runCatching { IconUpdate.valueOf(it) }.getOrNull()
+            } ?: IconUpdate.SWITCH else null
+            val done = ThemeArchiveInstaller.withSession(context) { sync(context, requests, ::current, ticket, update) }
+            if (active() && !current()) return true // The replacement work item owns the newest choice.
+            if (done && current() && style != null) {
+                synchronized(styleLock) {
+                    if (prefs.getString(PENDING_STYLE, null) == style) {
+                        finishManualUpdate(context, !conflict.value && ThemeSyncReport.parse(status.value).state != "rejected")
+                    }
+                }
+            } else if (current() && (!done || conflict.value)) {
+                gate.complete(ticket, false)
+            }
+            done
         }
 
-    private fun sync(context: Context, intents: List<Intent>, active: () -> Boolean, ticket: ApplyState): Boolean {
+    private fun sync(
+        context: Context, intents: List<Intent>, active: () -> Boolean, ticket: ApplyState,
+        update: IconUpdate?,
+    ): Boolean {
         var stage = ThemeSyncStage.CHECK_ARCHIVE
         fun <T> at(nextStage: ThemeSyncStage, action: () -> T): T {
             stage = nextStage
@@ -311,7 +427,7 @@ internal object HyperOs4ThemeSync {
             val original = ConfigManager.glassAppearance() == GlassAppearance.ORIGINAL
             // A completed restore needs no more work for routine observer events.
             // Always inspect explicit recovery, validation, integrity and retry events.
-            val settled = !pendingApply && !forceRefresh && !needsReconcile(context)
+            val settled = update == null && !pendingApply && !forceRefresh && !needsReconcile(context)
             val recentSwitch = lastSwitchAt?.let { android.os.SystemClock.elapsedRealtime() - it in 0..15000L } == true
             if (original && settled && prefs.getBoolean("restored", false) &&
                 prefs.getString("status", null) == "inactive" && !prefs.contains("signature") &&
@@ -326,9 +442,10 @@ internal object HyperOs4ThemeSync {
                 prefs.getString("signature", null) == HyperOs4ThemeRenderer.signature(context)) return true
             val state = at(ThemeSyncStage.CHECK_ARCHIVE) { ThemeArchiveInstaller.status(context) }
             if (!active()) return false
-            if (ConfigManager.isEnabledFromUi() && (SCAN in requests || WALLPAPER in requests)) {
+            if (ConfigManager.isEnabledFromUi() && ConfigManager.appAccentFromUi() == ConfigManager.systemAccentFromUi() &&
+                (SCAN in requests || WALLPAPER in requests)) {
                 runCatching {
-                    ThemeArchiveInstaller.reconcileSystemAccent(context, ConfigManager.systemAccentFromUi())
+                    ThemeArchiveInstaller.reconcileSystemAccent(context, ConfigManager.appAccentFromUi())
                 }.onFailure {
                     logw("MonoIcon.Theme", "System accent reconcile failed", it)
                 }
@@ -338,6 +455,11 @@ internal object HyperOs4ThemeSync {
                 report(context, state)
                 gate.complete(ticket, true)
             }
+            val prepared = if (update != null && ConfigManager.isEnabledFromUi()) {
+                at(ThemeSyncStage.RENDER_ICONS) {
+                    prepareIconSets(context, update, active)
+                } ?: return false
+            } else emptyMap()
             val checkIconMode = forceRefresh || MODULE_SWITCH in requests || CHECK in requests
             fun shouldReconcileIconMode() =
                 checkIconMode && state == ThemeArchiveStatus.ACTIVE && ConfigManager.isEnabledFromUi()
@@ -351,7 +473,7 @@ internal object HyperOs4ThemeSync {
             val forceSync = ConfigManager.forceIconSync() && ConfigManager.isEnabledFromUi() && !original &&
                 RECOVER !in requests && VALIDATION !in requests
             val reapply = forceSync && (state != ThemeArchiveStatus.ACTIVE || prefs.getBoolean("pausedByValidation", false))
-            val inspectOnly = !reapply && !forceRefresh && requests.all { it == CHECK || it == VALIDATION }
+            val inspectOnly = update == null && !reapply && !forceRefresh && requests.all { it == CHECK || it == VALIDATION }
             val recover = RECOVER in requests && state == ThemeArchiveStatus.CONFLICT &&
                 at(ThemeSyncStage.RECOVER_ORIGINAL) { ThemeArchiveInstaller.canRecoverMissingOriginal(context) }
             if (recover || !inspectOnly && (!ConfigManager.isEnabledFromUi() || original)) {
@@ -360,7 +482,10 @@ internal object HyperOs4ThemeSync {
                 val result = if (recover) {
                     at(ThemeSyncStage.RECOVER_ORIGINAL) { ThemeArchiveInstaller.recoverMissingOriginal(context) }
                 } else at(ThemeSyncStage.RESTORE_ICONS) { ThemeArchiveInstaller.restore(context) }
-                at(ThemeSyncStage.SAVE_SYNC_STATE) { prefs.clearSyncState() }
+                at(ThemeSyncStage.SAVE_SYNC_STATE) {
+                    prefs.clearSyncState()
+                    prefs.save { remove(INSTALLED_SET) }
+                }
                 if (!reportRefresh(context, result, large)) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) { finishIconRefresh(prefs, pendingRefresh) }
                 prefs.save { putBoolean("restored", true) }
@@ -444,7 +569,8 @@ internal object HyperOs4ThemeSync {
                     ADOPT in requests || forceRefresh ||
                     prefs.getString("signature", null) != signature
             }
-            val updateArchive = full || packages.isNotEmpty() || mutableStatus.value != "active"
+            val selectedSet = prepared[settings.iconSet]
+            val updateArchive = selectedSet != null || full || packages.isNotEmpty() || mutableStatus.value != "active"
             if (!updateArchive && LARGE !in requests) {
                 if (shouldReconcileIconMode() && !reconcileIconMode()) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) { finishIconRefresh(prefs, pendingRefresh) }
@@ -461,35 +587,58 @@ internal object HyperOs4ThemeSync {
                 // Check enablement at the commit boundaries and cancellation per icon.
                 fun current() = active() && ConfigManager.isEnabledFromUi()
                 var archiveRefreshed = false
+                val completeArchive = selectedSet == null || full ||
+                    prefs.getString(INSTALLED_SET, null) != selectedSet.previous
                 if (updateArchive) {
                     val icons = at(ThemeSyncStage.RENDER_ICONS) {
-                        HyperOs4ThemeRenderer.render(context, directory, if (full) null else packages, settings, active)
+                        when {
+                            selectedSet == null -> HyperOs4ThemeRenderer.render(
+                                context, directory, if (full) null else packages, settings, active)
+                            completeArchive -> selectedSet.all
+                            else -> selectedSet.delta
+                        }
                     } ?: return false
                     if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
                         return false
                     }
-                    // Invalidate before the root transaction so a crash after rename
-                    // cannot make an unfinished restore look complete on next launch.
-                    if (prefs.contains("restored")) prefs.save { remove("restored") }
-                    val applied = at(ThemeSyncStage.INSTALL_ICONS) {
-                        ThemeArchiveInstaller.apply(context, icons, full, force = forceSync && ConfigManager.forceIconSync())
+                    if (icons.isNotEmpty()) {
+                        if (update != null) UserThemeOperation.show("installing")
+                        // Invalidate tracking before the root transaction in case the process is interrupted.
+                        val replaceAll = if (selectedSet == null) full else completeArchive
+                        prefs.save {
+                            remove("restored")
+                            // A per-package observer update doesn't invalidate unchanged packages
+                            // in the installed set. Retain its baseline for the next manual delta.
+                            if (replaceAll || selectedSet != null) remove(INSTALLED_SET)
+                        }
+                        android.util.Log.i("SukaSync", "icon archive ${if (replaceAll) "full" else "delta"} packages=${icons.size}")
+                        val applied = at(ThemeSyncStage.INSTALL_ICONS) {
+                            ThemeArchiveInstaller.apply(context, icons, replaceAll,
+                                force = forceSync && ConfigManager.forceIconSync())
+                        }
+                        if (!reportRefresh(context, applied, null)) return false
+                        archiveRefreshed = applied.refreshSent
                     }
-                    if (!reportRefresh(context, applied, null)) return false
-                    archiveRefreshed = applied.refreshSent
                 }
-                val catalog = at(ThemeSyncStage.READ_LARGE_ICON_CATALOG) { ThemeArchiveInstaller.largeIconCatalog(context) }
-                val patch = at(ThemeSyncStage.RENDER_LARGE_ICONS) {
-                    HyperOs4ThemeLargeIcons.renderPatch(context, directory, catalog, settings, ::current)
-                } ?: return false
-                if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
-                    return false
-                }
-                val large = at(ThemeSyncStage.INSTALL_LARGE_ICONS) { ThemeArchiveInstaller.applyLargeIcons(context, patch) }
-                if (!reportRefresh(context, null, large)) return false
-                if (forceRefresh && !archiveRefreshed && !large.refreshSent && !reconcileIconMode()) return false
+                val largePackages = if (selectedSet == null || completeArchive || LARGE in requests) null
+                    else selectedSet.delta.keys
+                val large = if (largePackages == null || largePackages.isNotEmpty()) {
+                    val catalog = at(ThemeSyncStage.READ_LARGE_ICON_CATALOG) { ThemeArchiveInstaller.largeIconCatalog(context) }
+                    val patch = at(ThemeSyncStage.RENDER_LARGE_ICONS) {
+                        HyperOs4ThemeLargeIcons.renderPatch(context, directory, catalog, settings, ::current,
+                            largePackages, selectedSet?.stamps)
+                    } ?: return false
+                    if (!current() || signature != at(ThemeSyncStage.PREPARE_RENDER) { HyperOs4ThemeRenderer.signature(context) }) {
+                        return false
+                    }
+                    at(ThemeSyncStage.INSTALL_LARGE_ICONS) { ThemeArchiveInstaller.applyLargeIcons(context, patch) }
+                        .also { if (!reportRefresh(context, null, it)) return false }
+                } else null
+                if (forceRefresh && !archiveRefreshed && large?.refreshSent != true && !reconcileIconMode()) return false
                 at(ThemeSyncStage.SAVE_SYNC_STATE) {
                     prefs.save {
                         putString("signature", signature)
+                        if (selectedSet != null) putString(INSTALLED_SET, selectedSet.id)
                         if (full) remove("needsScan")
                     }
                     finishIconRefresh(prefs, pendingRefresh)
@@ -506,6 +655,55 @@ internal object HyperOs4ThemeSync {
         } catch (failure: Exception) {
             reportException(context, stage, failure, validationDetail)
             false
+        }
+    }
+
+    private fun prepareIconSets(
+        context: Context, update: IconUpdate, active: () -> Boolean,
+    ): Map<ThemeIconSet, PreparedIconSets.Update>? {
+        val settings = HyperOs4RenderSettings.current(context)
+        val modes = when (update) {
+            IconUpdate.FULL_ALL, IconUpdate.INCREMENTAL_ALL -> ThemeIconSet.entries
+            else -> listOfNotNull(settings.iconSet)
+        }
+        if (modes.isEmpty()) return emptyMap()
+        UserThemeOperation.show("catalog")
+        val installed = PreparedIconSets.catalog(context)
+        val largeCatalog = ThemeArchiveInstaller.largeIconCatalog(context)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val completed = prefs.getStringSet(COMPLETED_ICON_SETS, emptySet()).orEmpty().toMutableSet()
+        val work = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "icon-sets-").toFile()
+        try {
+            return buildMap {
+                for ((index, set) in modes.withIndex()) {
+                    if (!active()) return null
+                    UserThemeOperation.show("rendering", index + 1, modes.size)
+                    val rebuild = update == IconUpdate.FULL_ALL && set.name !in completed
+                    val setSettings = settings.copy(iconSet = set)
+                    val result = PreparedIconSets.update(context, File(work, set.name),
+                        setSettings, installed, rebuild,
+                        active) { done, total ->
+                        UserThemeOperation.show("rendering", index + 1, modes.size, done, total)
+                    } ?: return null
+                    if (largeCatalog.isNotEmpty()) {
+                        val largeWork = File(work, "large-${set.name}")
+                        check(largeWork.mkdir())
+                        HyperOs4ThemeLargeIcons.renderPatch(context, largeWork, largeCatalog,
+                            setSettings, active,
+                            stamps = result.stamps, rebuild = rebuild) ?: return null
+                        File(context.filesDir, "prepared-large-v1/${set.name}").listFiles()
+                            ?.filter { it.name !in installed }?.forEach(File::deleteRecursively)
+                    }
+                    synchronized(styleLock) {
+                        if (active() && completed.add(set.name)) {
+                            prefs.save { putStringSet(COMPLETED_ICON_SETS, completed.toSet()) }
+                        }
+                    }
+                    put(set, result)
+                }
+            }
+        } finally {
+            work.deleteRecursively()
         }
     }
 

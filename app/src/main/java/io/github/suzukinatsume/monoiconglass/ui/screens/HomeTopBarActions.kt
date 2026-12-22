@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.suzukinatsume.monoiconglass.hook.ApplyPhase
+import io.github.suzukinatsume.monoiconglass.hook.UserThemeOperation
 import io.github.suzukinatsume.monoiconglass.hook.HyperOs4ThemeSync
 import io.github.suzukinatsume.monoiconglass.ui.LocalStrings
 import top.yukonga.miuix.kmp.basic.Text
@@ -29,7 +30,8 @@ internal fun HomeTopBarActions(modifier: Modifier = Modifier) {
     val strings = LocalStrings.current
     val context = LocalContext.current.applicationContext
     val busy = restarting || ticket.phase == ApplyPhase.APPLYING
-    val enabled = !busy
+    val operation by UserThemeOperation.busy.collectAsState()
+    val enabled = !busy && operation == null
     val primary = MiuixTheme.colorScheme.primary
     Row(verticalAlignment = Alignment.CenterVertically) {
         val hint = when {

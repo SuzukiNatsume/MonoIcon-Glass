@@ -12,7 +12,7 @@ import io.github.suzukinatsume.monoiconglass.theme.render.GlassCompute
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassTile
 import io.github.suzukinatsume.monoiconglass.ui.settings.InstalledAppsPermission
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -23,6 +23,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 internal object HyperOs4ThemeRenderer {
@@ -41,6 +42,8 @@ internal object HyperOs4ThemeRenderer {
         context: Context, directory: File, packages: Set<String>?,
         settings: HyperOs4RenderSettings = HyperOs4RenderSettings.current(context),
         isCurrent: () -> Boolean = { true },
+        forceRender: Boolean = packages != null,
+        progress: (Int, Int) -> Unit = { _, _ -> },
     ): Map<String, Map<String, File>>? {
         if (!isCurrent()) return null
         check(!settings.original) { "Original appearance must restore the theme rather than export icons" }
@@ -71,7 +74,7 @@ internal object HyperOs4ThemeRenderer {
         val environment = environment(context, settings)
         check(directory.mkdirs() || directory.isDirectory) { "Could not access the icon rendering workspace" }
         val batchDir = Files.createTempDirectory(directory.toPath(), "icons-").toFile()
-        val cacheName = "hyperos-theme-png-" + glassMode.name.lowercase()
+        val cacheName = "hyperos-theme-png-" + checkNotNull(settings.iconSet).name.lowercase()
         val cache = ThemePngCache(File(context.cacheDir, cacheName), batchDir)
         val dynamicDir = File(batchDir, "dynamic")
         val output = mutableMapOf<String, Map<String, File>>()
@@ -104,7 +107,7 @@ internal object HyperOs4ThemeRenderer {
                 recover: () -> Drawable? = { null },
                 load: () -> Drawable,
             ): File? {
-                return cache.png(pkg, key, force = packages != null) { file ->
+                return cache.png(pkg, key, force = forceRender) { file ->
                     val raw = try {
                         load()
                     } catch (failure: Exception) {
@@ -166,9 +169,12 @@ internal object HyperOs4ThemeRenderer {
             entries.size,
         )
         val results = arrayOfNulls<Map<String, File>>(entries.size)
+        val completed = AtomicInteger()
+        progress(0, entries.size)
         fun process(index: Int): Boolean {
             val (pkg, activities) = entries[index]
             results[index] = renderPackage(pkg, activities) ?: return false
+            progress(completed.incrementAndGet(), entries.size)
             return true
         }
         if (workers <= 1) {
@@ -179,15 +185,24 @@ internal object HyperOs4ThemeRenderer {
             val gpu = if (entries.size >= 12) GlassCompute(batch) { name ->
                 context.assets.open("glass/$name.glsl").bufferedReader().use { it.readText() }
             } else null
+            android.util.Log.i("SukaSync", "render backend=${if (gpu != null) "CPU+GPU" else "CPU"} packages=${entries.size}")
             gpu.use {
                 if (gpu != null) batch.accelerate = gpu::render
-                runBlocking {
-                    repeat(workers) {
-                        launch(Dispatchers.Default) {
-                            GlassTile.withScratch(batch) {
-                                while (isActive) {
-                                    val index = next.getAndIncrement()
-                                    if (index >= entries.size || !process(index)) break
+                val pool = Executors.newFixedThreadPool(workers) { task ->
+                    Thread({
+                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                        task.run()
+                    }, "SukaIcon-render")
+                }
+                pool.asCoroutineDispatcher().use { dispatcher ->
+                    runBlocking {
+                        repeat(workers) {
+                            launch(dispatcher) {
+                                GlassTile.withScratch(batch) {
+                                    while (isActive) {
+                                        val index = next.getAndIncrement()
+                                        if (index >= entries.size || !process(index)) break
+                                    }
                                 }
                             }
                         }
@@ -200,7 +215,7 @@ internal object HyperOs4ThemeRenderer {
             for ((index, entry) in entries.withIndex()) {
                 if (!isCurrent()) return null
                 val extra = if (entry.value.isNotEmpty()) {
-                    dynamic.generate(entry.key, glassMode, dynamicDir)
+                    dynamic.generate(entry.key, glassMode, dynamicDir, settings.tintFilter)
                 } else emptyMap()
                 output[entry.key] = checkNotNull(results[index]) + extra
             }
@@ -224,7 +239,8 @@ internal object HyperOs4ThemeRenderer {
             Build.FINGERPRINT, module.longVersionCode.toString(),
             module.lastUpdateTime.toString(), qualifiers)
         if (settings.original) return digest(common, "original")
-        return digest(common, "glass-v8", GlassDrawable.ICON_SIZE.toString(), checkNotNull(settings.glassMode).name)
+        val base = digest(common, "glass-v8", GlassDrawable.ICON_SIZE.toString(), checkNotNull(settings.iconSet).name)
+        return settings.tintRenderKey?.let { digest(base, it) } ?: base
     }
 
     internal fun apkStamp(environment: String, version: Long, updated: Long, base: String, splits: Array<String>?): String =

@@ -3,9 +3,10 @@ package io.github.suzukinatsume.monoiconglass
 import android.content.pm.PackageManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.suzukinatsume.monoiconglass.config.IconTint
+import io.github.suzukinatsume.monoiconglass.config.ThemeIconSet
 import io.github.suzukinatsume.monoiconglass.hook.*
 import io.github.suzukinatsume.monoiconglass.theme.archive.ThemeIconZip
-import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
@@ -38,7 +39,7 @@ class InstalledApkExportTest {
         val hidden = apps.keys - launchers
         val missing = hidden.filter { apps.getValue(it).icon == 0 && HyperOs4DefaultThemeIcons.locate(it, null, true) == null }
         val work = kotlin.io.path.createTempDirectory(context.cacheDir.toPath(), "all-apps").toFile()
-        val settings = HyperOs4RenderSettings.current(context).copy(original = false)
+        val settings = HyperOs4RenderSettings.current(context).copy(sharedTint = IconTint(208, 60))
         val images = mutableSetOf<Int>()
         try {
             val launcher = "com.miui.home"
@@ -46,19 +47,19 @@ class InstalledApkExportTest {
                 val entry = requireNotNull(
                     HyperOs4ThemeRenderer.render(
                         context, work, setOf(launcher),
-                        settings = settings.copy(glassMode = GlassMode.DARK),
+                        settings = settings.copy(iconSet = ThemeIconSet.DARK),
                     ),
                 )
                 assertTrue(entry.getValue(launcher).containsKey(ThemeIconZip.DRAWABLES + launcher + ".png"))
                 assertFalse(SettingsTargets.eligible(launcher))
             }
-            for (mode in listOf(GlassMode.DARK, GlassMode.LIGHT, GlassMode.COLOR_DARK)) {
-                val full = mode == GlassMode.DARK
+            for (set in listOf(ThemeIconSet.DARK, ThemeIconSet.LIGHT, ThemeIconSet.COLOR_DARK, ThemeIconSet.TINTED_LIGHT, ThemeIconSet.TINTED_DARK)) {
+                val full = set == ThemeIconSet.DARK
                 val selected = if (full) null else missing.take(3).toSet()
                 val result = requireNotNull(
                     HyperOs4ThemeRenderer.render(
                         context, work, selected,
-                        settings = settings.copy(glassMode = mode),
+                        settings = settings.copy(iconSet = set),
                     ),
                 )
                 if (selected == null) assertTrue(result.keys.containsAll(catalog)) else assertEquals(selected, result.keys)
@@ -73,7 +74,7 @@ class InstalledApkExportTest {
                 if (full) ThemeIconZip.writePatch(File(work, "test.zip"), result)
                 android.util.Log.i(
                     "SukaExport",
-                    "mode=$mode total=${result.size} hidden=${hidden.size} " +
+                    "set=$set total=${result.size} hidden=${hidden.size} " +
                         "missing=${missing.size} shared=${shared.size} distinct=${result.keys.map(::image).distinct().size}",
                 )
             }

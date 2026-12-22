@@ -29,12 +29,16 @@ object ConfigManager {
     internal const val KEY_CONTROL_CENTER_TINT = "control_center_glass_tint"
     internal const val KEY_NOTIFICATION_LOCKSCREEN_BACKDROP = "notification_lockscreen_backdrop"
     internal const val KEY_SYSTEM_ACCENT = "system_accent"
+    internal const val KEY_APP_ACCENT = "synced_app_accent"
+    internal const val KEY_ICON_TINT_HUE = "icon_tint_hue"
+    internal const val KEY_ICON_TINT_STRENGTH = "icon_tint_strength"
     private const val KEY_LANGUAGE = "ui_language"
     private const val KEY_FORCE_ICON_SYNC = "force_icon_sync"
     private const val KEY_PENDING_REMOTE = "pending_remote_keys"
 
     private val uiKeys = setOf(
-        KEY_ENABLED, KEY_GLASS, KEY_SYSTEM_ACCENT,
+        KEY_ENABLED, KEY_GLASS, KEY_SYSTEM_ACCENT, KEY_APP_ACCENT,
+        KEY_ICON_TINT_HUE, KEY_ICON_TINT_STRENGTH,
         KEY_NOTIFICATION_TINT, KEY_SHADE_BLUR,
         KEY_CONTROL_CENTER_TINT, KEY_CONTROL_CENTER_BLUR, KEY_NOTIFICATION_LOCKSCREEN_BACKDROP,
         KEY_LANGUAGE, KEY_FORCE_ICON_SYNC,
@@ -305,7 +309,18 @@ object ConfigManager {
         cachedSystemAccent
     }
 
+    fun appAccentFromUi(): SystemAccent =
+        readUiString(KEY_APP_ACCENT, "").takeIf { it.isNotEmpty() }?.let(SystemAccent::fromStored)
+            ?: systemAccentFromUi()
+
+    fun setSyncedAppAccent(accent: SystemAccent) = writeUiPreference(KEY_APP_ACCENT, accent.name)
+
     fun setSystemAccent(accent: SystemAccent) {
+        val previousAccent = systemAccentFromUi()
+        if (previousAccent == accent) return
+        // Existing releases applied the selected accent globally. Preserve that
+        // value before the first live-only edit so startup scans cannot apply it.
+        if (readUiString(KEY_APP_ACCENT, "").isEmpty()) setSyncedAppAccent(previousAccent)
         mutableSystemAccent.value = accent
         writeUiPreference(KEY_SYSTEM_ACCENT, accent.name)
     }
@@ -323,6 +338,18 @@ object ConfigManager {
     }
 
     internal fun setGlassAppearance(mode: GlassAppearance) = writeUiPreference(KEY_GLASS, mode.preferenceId)
+
+    internal fun syncIconTintToRemote(tint: IconTint) {
+        writeUiPreference(KEY_ICON_TINT_HUE, tint.hue.coerceIn(0, 360))
+        writeUiPreference(KEY_ICON_TINT_STRENGTH, tint.strength.coerceIn(0, 100))
+    }
+
+    internal fun iconTintForHooks(): IconTint {
+        val prefs = remotePrefsProvider?.invoke()
+        val hue = prefs?.getInt(KEY_ICON_TINT_HUE, 208) ?: readUiInt(KEY_ICON_TINT_HUE, 208)
+        val strength = prefs?.getInt(KEY_ICON_TINT_STRENGTH, 60) ?: readUiInt(KEY_ICON_TINT_STRENGTH, 60)
+        return IconTint(hue.coerceIn(0, 360), strength.coerceIn(0, 100))
+    }
 
     internal fun hookPreferences() = remotePrefsProvider?.invoke()
 

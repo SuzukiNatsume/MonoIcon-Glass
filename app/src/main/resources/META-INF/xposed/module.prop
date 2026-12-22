@@ -1,8 +1,8 @@
 name=SukaIcon
-version=3.3.0
-versionCode=23
+version=3.4.0
+versionCode=24
 author=Jerrey
-description=Liquid Glass icons, iOS 27 shade glass & lockscreen cover sheet, and live system accent for HyperOS 4
+description=Liquid Glass & Tinted icons, iOS 27 shade glass & lockscreen cover sheet, and live system accent for HyperOS 4
 minApiVersion=102
 targetApiVersion=102
 staticScope=false

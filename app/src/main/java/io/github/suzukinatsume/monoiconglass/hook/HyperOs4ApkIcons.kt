@@ -16,9 +16,11 @@ import android.os.ParcelFileDescriptor
 import android.util.TypedValue
 import androidx.core.graphics.drawable.toDrawable
 import io.github.suzukinatsume.monoiconglass.config.ConfigManager
+import io.github.suzukinatsume.monoiconglass.config.IconTint
+import io.github.suzukinatsume.monoiconglass.config.ThemeIconSet
 import io.github.suzukinatsume.monoiconglass.theme.render.AndroidFallback
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
-import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
+import io.github.suzukinatsume.monoiconglass.theme.render.IconTintFilter
 import java.io.Closeable
 import java.io.File
 
@@ -95,28 +97,37 @@ internal fun launcherActivities(pm: PackageManager, packageName: String? = null)
 /** An export uses one snapshot even if preferences or the wallpaper change midway. */
 internal data class HyperOs4RenderSettings(
     val configuration: Configuration,
-    val glassMode: GlassMode?,
-    val original: Boolean = glassMode == null,
+    val iconSet: ThemeIconSet?,
+    val sharedTint: IconTint,
 ) {
+    val glassMode get() = iconSet?.mode
+    val original get() = iconSet == null
+    val tintRenderKey get() = sharedTint.renderKey.takeIf { iconSet?.tinted == true }
+    val tintFilter by lazy {
+        val set = iconSet ?: return@lazy null
+        IconTintFilter.create(sharedTint.takeIf { set.tinted }, set.mode)
+    }
+
     fun fallback(size: Int): Drawable =
-        GlassDrawable.fallback(size, checkNotNull(glassMode))
+        GlassDrawable.fallback(size, checkNotNull(glassMode), tintFilter)
 
     fun buildGlass(raw: Drawable?, size: Int): GlassDrawable {
         val mode = checkNotNull(glassMode)
         val icon = try {
-            raw?.let { GlassDrawable.from(it, size, mode) }
+            raw?.let { GlassDrawable.from(it, size, mode, tintFilter) }
         } catch (failure: RuntimeException) {
             android.util.Log.w("GlassIcon", "Cannot rasterize icon", failure)
             null
         }
-        return icon ?: GlassDrawable.fallback(size, mode)
+        return icon ?: GlassDrawable.fallback(size, mode, tintFilter)
     }
 
     companion object {
         fun current(context: Context): HyperOs4RenderSettings {
             val configuration = Configuration(context.resources.configuration)
-            val mode = ConfigManager.glassAppearance().resolve(context)
-            return HyperOs4RenderSettings(configuration, mode, original = mode == null)
+            val appearance = ConfigManager.glassAppearance()
+            val set = appearance.iconSet(appearance.resolve(context))
+            return HyperOs4RenderSettings(configuration, set, IconTint.read(context))
         }
     }
 }

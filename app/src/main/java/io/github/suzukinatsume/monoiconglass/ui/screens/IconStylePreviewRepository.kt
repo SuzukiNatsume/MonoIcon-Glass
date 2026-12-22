@@ -13,6 +13,7 @@ import io.github.suzukinatsume.monoiconglass.hook.HyperOs4ApkIcons
 import io.github.suzukinatsume.monoiconglass.hook.HyperOs4DefaultThemeIcons
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassDrawable
 import io.github.suzukinatsume.monoiconglass.theme.render.GlassMode
+import io.github.suzukinatsume.monoiconglass.theme.render.IconTintFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -54,7 +55,7 @@ object IconStylePreviewRepository {
     private fun preferredPackageRank(pkg: String): Int =
         preferredPackages.indexOf(pkg).let { if (it >= 0) it else preferredPackages.size }
 
-    internal suspend fun loadGlassExamples(context: Context, mode: GlassMode?): List<IconStyleExample> =
+    internal suspend fun loadGlassExamples(context: Context, mode: GlassMode?, tint: IconTintFilter?): List<IconStyleExample> =
         withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val configuration = Configuration(context.resources.configuration)
@@ -77,8 +78,8 @@ object IconStylePreviewRepository {
                     )?.let { HyperOs4DefaultThemeIcons.load(it, context.resources) }
                     fun drawExample(raw: Drawable): IconStyleExample {
                         val icon = if (mode == null) raw
-                        else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode)
-                            ?: GlassDrawable.fallback(GlassDrawable.ICON_SIZE, mode)
+                        else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode, tint)
+                            ?: GlassDrawable.fallback(GlassDrawable.ICON_SIZE, mode, tint)
                         return glassExample(identity, label, icon)
                     }
                     if (stock != null) drawExample(stock)
@@ -92,7 +93,7 @@ object IconStylePreviewRepository {
                 if (result.size == COUNT) break
                 currentCoroutineContext().ensureActive()
                 val raw = context.getDrawable(id) ?: continue
-                val icon = if (mode == null) raw else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode) ?: continue
+                val icon = if (mode == null) raw else GlassDrawable.from(raw, GlassDrawable.ICON_SIZE, mode, tint) ?: continue
                 result += glassExample("framework:$id", null, icon)
             }
             result

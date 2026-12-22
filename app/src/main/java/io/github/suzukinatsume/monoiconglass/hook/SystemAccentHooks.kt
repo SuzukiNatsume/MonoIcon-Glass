@@ -1,5 +1,6 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -49,6 +50,8 @@ internal object SystemAccentHooks {
 
     private val inSyntheticUpdate = ThreadLocal<Boolean>()
     private val syncScheduled = AtomicBoolean(false)
+    @Volatile private var liveAccent: SystemAccent? = null
+    private var accentListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var lastSyncedAccent: SystemAccent = SystemAccent.BLUE
 
     private val cslStateSpecsField: Field? by lazy {
@@ -128,6 +131,21 @@ internal object SystemAccentHooks {
         }
 
         if (!isSystemUi) return
+        ConfigManager.hookPreferences()?.let { prefs ->
+            fun update() {
+                liveAccent = if (prefs.getBoolean(ConfigManager.KEY_ENABLED, true)) {
+                    SystemAccent.fromStored(prefs.getString(ConfigManager.KEY_SYSTEM_ACCENT, null))
+                } else SystemAccent.BLUE
+                maybeScheduleSync(currentAccent())
+            }
+            accentListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key == ConfigManager.KEY_SYSTEM_ACCENT || key == ConfigManager.KEY_ENABLED) {
+                    update()
+                }
+            }
+            prefs.registerOnSharedPreferenceChangeListener(accentListener)
+            update()
+        }
 
         HookRegistry.install("SystemAccentLiveUi", required = false) {
             installMonetNeutralTextHook(api)
@@ -396,7 +414,9 @@ internal object SystemAccentHooks {
             val latest = currentAccent()
             if (latest === lastSyncedAccent) return@post
             lastSyncedAccent = latest
+            val start = android.os.SystemClock.uptimeMillis()
             applyTrackedAccent(latest)
+            android.util.Log.i("SukaAccent", "live accent=${latest.name} elapsedMs=${android.os.SystemClock.uptimeMillis() - start}")
         }
     }
 
@@ -508,7 +528,7 @@ internal object SystemAccentHooks {
         return ColorStateList(tracked.stateSpecs, out)
     }
 
-    private fun currentAccent(): SystemAccent = runCatching {
+    private fun currentAccent(): SystemAccent = liveAccent ?: runCatching {
         if (!ConfigManager.isEnabled()) SystemAccent.BLUE else ConfigManager.systemAccentForHooks()
     }.getOrDefault(SystemAccent.BLUE)
 

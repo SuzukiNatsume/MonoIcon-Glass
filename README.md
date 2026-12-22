@@ -6,7 +6,7 @@ SukaIcon 基于 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 构建，�
 
 ## 核心功能
 
-- **Liquid Glass 桌面图标**：提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper 和 Auto Time 外观。Original 恢复系统主题图标；Auto Wallpaper 根据壁纸明暗自动选择透明外观；Auto Time 在本地时间 06:00–18:00 使用 Clear Light，其余时间使用 Clear Dark。支持单应用静态 2×1、1×2、2×2 大图标，兼容的动态日历、时钟和天气保留 ROM 的实时数据绑定与动画。
+- **Liquid Glass 桌面图标**：提供 Original、Dark、Clear Light、Clear Dark、Auto Wallpaper、Auto Time、Tinted Light 和 Tinted Dark 外观。Tinted Light / Tinted Dark 共用色相与着色强度滑块，支持顶部预览实时跟随并复用已缓存的 Clear Light / Clear Dark 图标集通过 256 级查表极速直出。支持单应用静态 2×1、1×2、2×2 大图标，兼容的动态日历、时钟和天气保留 ROM 的实时数据绑定与动画。
 - **系统设置及关联页面菜单图标**：为设置首页、小米账号、云服务、个性化、声音与触感、指纹与锁屏、隐私与安全、健康使用设备、反馈等 9 组页面提供预烘焙 Liquid Glass 菜单图标；切换回 Original 时自动恢复系统图标。
 - **iOS 27 液态玻璃通知中心、控制中心与音量滑块**：
   - 支持将通知中心与控制中心的「液态玻璃（-100% Clear ～ 0% 默认 ～ +100% Tinted）」与「背景模糊（0% ～ 100%，默认 100%）」完全独立调节，音量滑块自动对齐控制中心。
@@ -51,7 +51,7 @@ SukaIcon (built upon [MonoIcon](https://github.com/Jerrey-liang/MonoIcon)) bring
 
 ### Features
 
-- **Liquid Glass Launcher Icons**: Original, Dark, Clear Light, Clear Dark, Auto Wallpaper, and Auto Time (Clear Light from 06:00 to 18:00, Clear Dark otherwise). Supports static 2×1, 1×2, and 2×2 large icons and preserves live Calendar, Clock, and Weather bindings.
+- **Liquid Glass Launcher Icons**: Original, Dark, Clear Light, Clear Dark, Auto Wallpaper, Auto Time, Tinted Light, and Tinted Dark. Tinted Light & Tinted Dark share live-preview Hue and Tint Strength sliders and reuse cached Clear Light / Clear Dark renders via a fast parallel LUT pass. Supports static 2×1, 1×2, and 2×2 large icons and preserves live Calendar, Clock, and Weather bindings.
 - **Settings & Linked Page Menu Icons**: Pre-baked Liquid Glass menu icons across 9 HyperOS Settings surfaces (Settings home, Xiaomi Account, Xiaomi Cloud, Personalization, Sound & touch, Fingerprints & screen lock, Privacy & security, Healthy device usage, Feedback). Switching back to Original restores stock icons.
 - **iOS 27 Shade, Control Center & Volume Liquid Glass**:
   - Independent Liquid Glass tint (`-100%` Clear to `0%` default to `+100%` Tinted) and background blur (`0%`–`100%`, default `100%`) sliders for Notification Center and Control Center (Volume Slider tracks Control Center).

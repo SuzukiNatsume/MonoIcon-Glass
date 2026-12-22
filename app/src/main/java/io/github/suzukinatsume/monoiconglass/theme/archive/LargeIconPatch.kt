@@ -8,7 +8,7 @@ import java.security.MessageDigest
 
 /** The app supplies image bytes. Only the root-side catalog can select a live destination. */
 internal object LargeIconPatch {
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     fun describe(asset: LargeIconResources.Asset) = "${asset.path}\t${asset.width}\t${asset.height}\t${asset.sha}"
 
@@ -26,10 +26,15 @@ internal object LargeIconPatch {
         MessageDigest.getInstance("SHA-256").digest(catalog.joinToString("\n", transform = ::describe).toByteArray())
     )
 
-    fun write(patch: File, catalog: List<LargeIconResources.Asset>, images: Map<String, File>) {
+    fun write(
+        patch: File, catalog: List<LargeIconResources.Asset>, images: Map<String, File>,
+        preserve: Set<String> = emptySet(),
+    ) {
         DataOutputStream(patch.outputStream().buffered()).use { out ->
             out.writeInt(VERSION)
             out.writeUTF(fingerprint(catalog))
+            out.writeInt(preserve.size)
+            preserve.forEach(out::writeUTF)
             out.writeInt(images.size)
             var total = 0L
             for ((path, file) in images) {
@@ -52,9 +57,17 @@ internal object LargeIconPatch {
         val source = DataInputStream(input.buffered())
         require(source.readInt() == VERSION) { "Unknown large-icon patch version" }
         check(source.readUTF() == fingerprint(catalog)) { "Themes changed the large-icon resources during rendering" }
+        val byPath = catalog.associateBy { it.path }
+        val preserveCount = source.readInt()
+        require(preserveCount in 0..catalog.size) { "Invalid preserved large-icon count" }
+        val preserve = buildSet {
+            repeat(preserveCount) {
+                val path = source.readUTF()
+                require(path in byPath && add(path)) { "Invalid preserved large-icon resource" }
+            }
+        }
         val count = source.readInt()
         require(count in 0..catalog.size) { "Large-icon patch contains an invalid icon count" }
-        val byPath = catalog.associateBy { it.path }
         val staged = mutableMapOf<LargeIconResources.Asset, File>()
         val buffer = ByteArray(64 * 1024)
         var total = 0L
@@ -85,6 +98,6 @@ internal object LargeIconPatch {
                 "Themes replaced ${asset.path} during installation"
             }
         }
-        store.restoreExcept(staged.keys.mapTo(mutableSetOf()) { it.path })
+        store.restoreExcept(staged.keys.mapTo(preserve.toMutableSet()) { it.path })
     }
 }

@@ -111,7 +111,14 @@ object RootThemeArchive {
                         "accent-apply" -> {
                             val raw = input.readBytes().toString(Charsets.UTF_8).trim()
                             val accent = io.github.suzukinatsume.monoiconglass.config.SystemAccent.fromStored(raw)
-                            RootSystemAccent.apply(stateDir, accent).toString()
+                            // Scope the priority increase to the explicitly requested root transaction.
+                            val previousPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
+                            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+                            try {
+                                RootSystemAccent.apply(stateDir, accent).toString()
+                            } finally {
+                                runCatching { android.os.Process.setThreadPriority(previousPriority) }
+                            }
                         }
                         "accent-reconcile" -> {
                             val raw = input.readBytes().toString(Charsets.UTF_8).trim()

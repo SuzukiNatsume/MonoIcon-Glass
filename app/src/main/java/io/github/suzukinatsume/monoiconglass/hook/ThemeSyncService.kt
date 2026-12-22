@@ -34,7 +34,10 @@ class ThemeSyncService : Service() {
             .setOnlyAlertOnce(true)
             .build()
         try {
-            startForeground(310, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+            val type = if (action == HyperOs4ThemeSync.STYLE && HyperOs4ThemeSync.hasPendingStyle(this)) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+            startForeground(310, notification, type)
         } catch (e: IllegalStateException) {
             HyperOs4ThemeSync.enqueue(this, action)
             stopSelfResult(startId)
