@@ -94,11 +94,15 @@ internal object PreparedIconSets {
         if (reusable.isEmpty()) return emptyMap()
         val filter = settings.tintFilter
         val mode = checkNotNull(settings.glassMode)
+        check(work.mkdirs() || work.isDirectory)
         val batchDir = Files.createTempDirectory(work.toPath(), "tint-lut-").toFile()
         val dynamicDir = File(batchDir, "dynamic")
         val results = arrayOfNulls<Map<String, File>>(reusable.size)
         val next = AtomicInteger(0)
         val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6).coerceAtMost(reusable.size)
+
+        fun isDynamicPath(path: String): Boolean =
+            path.startsWith(ThemeIconZip.FANCY_ICONS) || path.startsWith(ThemeIconZip.LAYER_ANIMATING)
 
         fun tintStaticPng(source: File, dest: File): File {
             if (filter == null) return source
@@ -130,7 +134,7 @@ internal object PreparedIconSets {
             val outFiles = linkedMapOf<String, File>()
             val tintedBySource = HashMap<File, File>()
             for ((path, source) in basePkg.files) {
-                if (path.startsWith(ThemeIconZip.LAYER_ANIMATING)) continue
+                if (isDynamicPath(path)) continue
                 val dest = tintedBySource.getOrPut(source) {
                     tintStaticPng(source, File(batchDir, "$pkg-${tintedBySource.size}.png"))
                 }
@@ -167,13 +171,13 @@ internal object PreparedIconSets {
 
         val output = linkedMapOf<String, Map<String, File>>()
         val dynamicPackages = reusable.withIndex().filter { (_, pair) ->
-            pair.second.files.keys.any { it.startsWith(ThemeIconZip.LAYER_ANIMATING) }
+            pair.second.files.keys.any(::isDynamicPath)
         }
         if (dynamicPackages.isNotEmpty()) {
             HyperOs4DynamicIcons.Catalog.open().use { dynamic ->
                 for ((index, pair) in reusable.withIndex()) {
                     if (!active()) return null
-                    val hasDynamic = pair.second.files.keys.any { it.startsWith(ThemeIconZip.LAYER_ANIMATING) }
+                    val hasDynamic = pair.second.files.keys.any(::isDynamicPath)
                     val extra = if (hasDynamic) {
                         dynamic.generate(pair.first, mode, dynamicDir, filter)
                     } else emptyMap()
