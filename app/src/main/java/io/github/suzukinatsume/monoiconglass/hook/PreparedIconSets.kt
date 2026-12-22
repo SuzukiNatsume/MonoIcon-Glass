@@ -217,7 +217,7 @@ internal object PreparedIconSets {
             if (pkg in stamps && stored.files.values.any { !it.isFile || it.length() == 0L }) changed.add(pkg)
         }
         val rendering = changed.filterTo(linkedSetOf()) { it in stamps }
-        val baseSet = if (set.tinted && !force) {
+        val baseSet = if (set.tinted) {
             if (set == ThemeIconSet.TINTED_LIGHT) ThemeIconSet.LIGHT else ThemeIconSet.DARK
         } else null
         val baseSnapshot = baseSet?.let { read(File(context.filesDir, "prepared-icons-v1/${it.name}")) }

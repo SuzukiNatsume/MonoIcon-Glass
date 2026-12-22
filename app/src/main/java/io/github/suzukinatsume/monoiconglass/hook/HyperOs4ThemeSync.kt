@@ -662,11 +662,22 @@ internal object HyperOs4ThemeSync {
         context: Context, update: IconUpdate, active: () -> Boolean,
     ): Map<ThemeIconSet, PreparedIconSets.Update>? {
         val settings = HyperOs4RenderSettings.current(context)
+        val baseSets = ThemeIconSet.entries.filter { !it.tinted }
+        val activeTinted = settings.iconSet?.takeIf { it.tinted }
         val modes = when (update) {
-            IconUpdate.FULL_ALL, IconUpdate.INCREMENTAL_ALL -> ThemeIconSet.entries
+            IconUpdate.FULL_ALL, IconUpdate.INCREMENTAL_ALL ->
+                if (activeTinted != null) baseSets + activeTinted else baseSets
             else -> listOfNotNull(settings.iconSet)
         }
         if (modes.isEmpty()) return emptyMap()
+        if (update == IconUpdate.FULL_ALL) {
+            // Invalidate inactive Tinted caches so switching to them later derives on-demand
+            // from the freshly rebuilt LIGHT / DARK base sets via the cached LUT fast-path.
+            ThemeIconSet.entries.filter { it.tinted && it !in modes }.forEach { stale ->
+                File(context.filesDir, "prepared-icons-v1/${stale.name}").deleteRecursively()
+                File(context.filesDir, "prepared-large-v1/${stale.name}").deleteRecursively()
+            }
+        }
         UserThemeOperation.show("catalog")
         val installed = PreparedIconSets.catalog(context)
         val largeCatalog = ThemeArchiveInstaller.largeIconCatalog(context)
