@@ -32,6 +32,20 @@ class ThemeArchiveStoreTest {
         ThemeArchiveStore(live, state, { _, _ -> }, sync, refresh,
             readDefaultIcon = { setting.value }, writeDefaultIcon = setting::write)
 
+    @Test fun firstSyncCanListLargeIconsBeforeInstallingButCannotWriteThem() {
+        val archive = store()
+        val desktop = temporary.newFolder("desktop")
+        fun request(verb: String) = RootThemeArchive.largeIcons(
+            verb, state, archive, byteArrayOf().inputStream(), desktop,
+        )
+        assertEquals(ThemeArchiveStatus.INACTIVE, archive.status())
+        assertEquals("0", request("large-list"))
+        assertTrue(state.listFiles()!!.isEmpty())
+        assertThrows(ThemeArchiveConflictException::class.java) { request("large-apply") }
+        assertFalse(live.exists())
+        assertTrue(desktop.listFiles()!!.isEmpty())
+    }
+
     private fun png(value: Int) = temporary.newFile().apply {
         DataOutputStream(outputStream()).use { out ->
             fun chunk(type: String, data: ByteArray) {

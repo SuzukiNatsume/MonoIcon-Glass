@@ -171,18 +171,24 @@ object RootThemeArchive {
         }
     }
 
-    private fun largeIcons(verb: String, stateDir: File, archive: ThemeArchiveStore, input: InputStream): String {
-        val desktop = File(LargeIconResources.DESKTOP)
+    internal fun largeIcons(
+        verb: String, stateDir: File, archive: ThemeArchiveStore, input: InputStream,
+        desktop: File = File(LargeIconResources.DESKTOP),
+    ): String {
+        // Set preparation (including Original mode) precedes installation of the first archive.
+        // Listing only reads the desktop resources. Re-scan and validate again on apply.
+        if (verb == "large-list") {
+            val catalog = LargeIconResources.scan(desktop)
+            catalog.forEach { println(ASSET + LargeIconPatch.describe(it)) }
+            return catalog.size.toString()
+        }
+        require(verb == "large-apply" || verb == "large-restore")
         val store = LargeIconFileStore(desktop, File(stateDir, "large-files"), ::preserveAttributes, ::syncDirectory)
         if (verb == "large-restore") {
             store.restoreExcept(emptySet())
         } else {
             if (archive.status() != ThemeArchiveStatus.ACTIVE) throw ThemeArchiveConflictException()
             val catalog = LargeIconResources.scan(desktop)
-            if (verb == "large-list") {
-                catalog.forEach { println(ASSET + LargeIconPatch.describe(it)) }
-                return catalog.size.toString()
-            }
             // Private fixed scratch directory, shared only by serialized root operations.
             val work = File(stateDir, "large-patch")
             if (work.exists()) check(work.deleteRecursively()) { "Could not clear the previous large-icon staging directory" }
