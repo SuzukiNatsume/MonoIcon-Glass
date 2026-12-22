@@ -6,6 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationGlassTest {
+    @Test fun blendBypassRequiresAnActiveControlCenterAncestor() {
+        val cc = "miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl"
+        val stack = "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout"
+        fun inside(vararg parents: String) = GlassSurfacePolicy.insideControlCenter(
+            parents.indices.firstOrNull(), { (it + 1).takeIf { next -> next < parents.size } },
+            { parents[it] }, { parents[it] == cc || parents[it] == stack },
+        )
+        assertTrue(inside("android.widget.FrameLayout", cc))
+        assertFalse(inside("com.miui.clock.allInOne.AllInOneHourClock",
+            "com.android.keyguard.widget.KeyguardPanelView", "com.android.systemui.shade.NotificationShadeWindowView"))
+        assertFalse(inside(stack, cc))
+        assertFalse(inside())
+    }
+
     @Test fun dismissButtonUsesNotificationGlassEvenOutsideTheStack() {
         val policy = io.github.suzukinatsume.monoiconglass.hook.glass.GlassSurfacePolicy
         val name = "com.miui.systemui.widget.CircleAndTickAnimView"

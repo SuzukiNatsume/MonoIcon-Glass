@@ -91,8 +91,10 @@ internal class GlassBlurPipeline(
 
     fun isSharedContainer(view: View): Boolean = view in sharedContainers
 
-    fun hasControlCenterSharedContainer(): Boolean =
-        sharedContainers.keys.any { it.javaClass.name.contains("ControlCenter") }
+    fun insideSharedControlCenter(view: View): Boolean =
+        sharedContainers.isNotEmpty() && GlassSurfacePolicy.insideControlCenter(
+            view.parent as? View, { it.parent as? View }, { it.javaClass.name }, { it in sharedContainers },
+        )
 
     @Volatile
     internal var applying = false
@@ -137,16 +139,17 @@ internal class GlassBlurPipeline(
     fun ensureBlendViewBypassesSharedContainer(view: View) {
         val choose = chooseContainer ?: return
         if (applying || isShadeView(view) || view in sharedContainers || isManagedView(view)) return
-        if (sharedContainers.keys.none { it.javaClass.name.contains("ControlCenter") }) return
+        if (!insideSharedControlCenter(view)) return
         val stockShade = combinedShadeContainer() ?: return
         val vbm = runCatching { getViewBlurMode?.invoke(view) as? Int }.getOrNull() ?: 0
         if (vbm <= 0) return
-        val current = runCatching { getContainer?.invoke(view) as? View }.getOrNull()
-        if (current === stockShade) return
+        // Only redirect implicit sampling. Respect explicit native blur sources.
+        val getter = getContainer ?: return
+        if (runCatching { getter.invoke(view) }.getOrElse { return } != null) return
         applying = true
         try {
             runCatching { choose.invoke(view, stockShade) }
-            bypassedBlendViews[view] = true
+                .onSuccess { bypassedBlendViews[view] = true }
         } finally {
             applying = false
         }
@@ -155,13 +158,14 @@ internal class GlassBlurPipeline(
     private fun bypassExistingBlendDescendants(root: View) {
         val choose = chooseContainer ?: return
         val stockShade = combinedShadeContainer() ?: return
+        val getter = getContainer ?: return
         fun walk(v: View) {
-            if (v !== root && !isShadeView(v) && v !in sharedContainers && !isManagedView(v)) {
+            if (v !== root && v in sharedContainers) return
+            if (v !== root && !isShadeView(v) && !isManagedView(v)) {
                 val vbm = runCatching { getViewBlurMode?.invoke(v) as? Int }.getOrNull() ?: 0
-                if (vbm > 0) {
-                    val current = runCatching { getContainer?.invoke(v) as? View }.getOrNull()
-                    if (current !== stockShade) {
-                        runCatching { choose.invoke(v, stockShade) }
+                if (vbm > 0) runCatching {
+                    if (getter.invoke(v) == null) {
+                        choose.invoke(v, stockShade)
                         bypassedBlendViews[v] = true
                     }
                 }
@@ -176,7 +180,10 @@ internal class GlassBlurPipeline(
     private fun restoreBypassedProgressViews() {
         val choose = chooseContainer ?: return
         bypassedBlendViews.keys.toList().forEach { v ->
-            runCatching { choose.invoke(v, null) }
+            runCatching {
+                val stock = combinedShadeContainer()
+                if (stock != null && getContainer?.invoke(v) === stock) choose.invoke(v, null)
+            }
         }
         bypassedBlendViews.clear()
     }
@@ -211,7 +218,7 @@ internal class GlassBlurPipeline(
                 setBlurTypeIfChanged(container, state.blurType)
                 runCatching { disableContainBelow?.invoke(container, false) }
             } else {
-                val forceUnthrottled = clearMode && !container.javaClass.name.contains("ControlCenter")
+                val forceUnthrottled = clearMode && !GlassSurfacePolicy.isControlCenterContainer(container.javaClass.name)
                 setRadius.invoke(container, 0)
                 setGlassRadii(container, radii)
                 setMode.invoke(container, 1)
@@ -222,7 +229,7 @@ internal class GlassBlurPipeline(
                     container,
                     if (clearMode) NotificationGlass.passTextureScale(tintPercent) else state.passScale,
                 )
-                if (container.javaClass.name.contains("ControlCenter")) {
+                if (GlassSurfacePolicy.isControlCenterContainer(container.javaClass.name)) {
                     bypassExistingBlendDescendants(container)
                 }
             }
@@ -236,7 +243,7 @@ internal class GlassBlurPipeline(
             runCatching { disableContainBelow?.invoke(container, false) }
             setPassScaleIfChanged(container, state.passScale)
             sharedContainers.remove(container)
-            if (container.javaClass.name.contains("ControlCenter")) {
+            if (GlassSurfacePolicy.isControlCenterContainer(container.javaClass.name)) {
                 restoreBypassedProgressViews()
             }
         }

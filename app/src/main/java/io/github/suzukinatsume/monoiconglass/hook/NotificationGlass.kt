@@ -618,8 +618,7 @@ internal object NotificationGlassHook {
                 val surface = managedViews[view]
                 if (surface == null) {
                     if (chain.getArg(0) == null &&
-                        pipeline.hasControlCenterSharedContainer() &&
-                        GlassSurfacePolicy.findSharedContainer(view)?.javaClass?.name?.contains("ControlCenter") == true) {
+                        pipeline.insideSharedControlCenter(view)) {
                         val stockShade = backdrop.combinedShadeContainer()
                         if (stockShade != null && view !in backdrop.shadeViews && !pipeline.isSharedContainer(view)) {
                             pipeline.bypassedBlendViews[view] = true

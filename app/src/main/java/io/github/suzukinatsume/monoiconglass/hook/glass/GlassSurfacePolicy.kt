@@ -99,6 +99,22 @@ internal object GlassSurfacePolicy {
 
     private const val NOTIFICATION_STACK = "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout"
 
+    fun isControlCenterContainer(name: String) =
+        name == "miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl" ||
+            name == "com.miui.systemui.controlcenter.container.ControlCenterContainer"
+
+    // A shared panel elsewhere in SystemUI must never affect this view's backdrop.
+    inline fun <T : Any> insideControlCenter(
+        firstParent: T?, parent: (T) -> T?, className: (T) -> String, active: (T) -> Boolean,
+    ): Boolean {
+        var node = firstParent
+        while (node != null) {
+            if (active(node)) return isControlCenterContainer(className(node))
+            node = parent(node)
+        }
+        return false
+    }
+
     fun isSharedContainerClass(name: String): Boolean =
         name == "miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl" ||
             name == NOTIFICATION_STACK
