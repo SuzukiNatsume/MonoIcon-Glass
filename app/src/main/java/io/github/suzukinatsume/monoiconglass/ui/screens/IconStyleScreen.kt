@@ -2,6 +2,7 @@
 // Source revision: 2fe188310309bd7a7c9b5a80beed6f14469c6cd2.
 package io.github.suzukinatsume.monoiconglass.ui.screens
 
+import io.github.suzukinatsume.monoiconglass.config.MonetStyle
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.SharedPreferences
@@ -331,15 +332,16 @@ fun IconStyleScreen(
                 )
             }
 
-            val currentAccent by ConfigManager.systemAccent.collectAsState()
+            val draft by ConfigManager.accentDraft.collectAsState()
             val accentSyncStatus by AccentSyncService.status.collectAsState()
             Card(modifier = Modifier.padding(horizontal = PageSpacing.gutter)) {
                 SystemAccentCardContent(
-                    selected = currentAccent,
+                    selected = draft.accent,
+                    style = draft.style,
                     status = accentSyncStatus,
                     language = language,
                     enabled = controlsEnabled,
-                    onSelect = AccentSyncService::select,
+                    onSelect = { AccentSyncService.select(it) },
                     onSyncApps = { AccentSyncService.start(context) },
                 )
             }
@@ -547,6 +549,7 @@ internal fun IconStylePreferenceIcon(icon: ImageVector) {
 @Composable
 private fun SystemAccentCardContent(
     selected: SystemAccent,
+    style: MonetStyle,
     status: AccentSyncService.Status,
     language: UiLanguage,
     enabled: Boolean,
@@ -655,6 +658,18 @@ private fun SystemAccentCardContent(
             }
         }
         Spacer(Modifier.height(10.dp))
+        OverlayDropdownPreference(
+            title = when (language) {
+                UiLanguage.CHINESE -> "Monet 配色样式"
+                UiLanguage.JAPANESE -> "Monet の配色スタイル"
+                UiLanguage.ENGLISH -> "Monet style"
+            },
+            items = MonetStyle.entries.map { it.label },
+            selectedIndex = style.ordinal,
+            enabled = enabled && status != AccentSyncService.Status.SYNCING,
+            modifier = Modifier.testTag("system-accent-monet-style"),
+            onSelectedIndexChange = { AccentSyncService.select(selected, MonetStyle.entries[it]) },
+        )
         Text(
             text = syncStatus,
             modifier = Modifier.testTag("system-accent-sync-status"),

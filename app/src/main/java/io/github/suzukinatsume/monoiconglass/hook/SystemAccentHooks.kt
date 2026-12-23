@@ -4,6 +4,9 @@ import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.content.res.TypedArray
+import android.util.TypedValue
+import android.widget.ImageView
 import android.graphics.Point
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -41,6 +44,10 @@ internal object SystemAccentHooks {
     // still recolor cleanly on subsequent accent switches (including switching back to BLUE).
     private val emittedToOriginalBlue = ConcurrentHashMap<Int, Int>()
 
+    // Only replay lists issued by the system accent resource path. RecyclerView may reuse
+    // the same ImageView for a cellular (green) or unselected item on the next bind.
+    private val issuedLists = Collections.synchronizedMap(WeakHashMap<ColorStateList, TrackedColorStateList>())
+    private val imageLists = Collections.synchronizedMap(WeakHashMap<ImageView, TrackedColorStateList>())
     private val trackedTints = Collections.synchronizedMap(WeakHashMap<Drawable, TrackedColor>())
     private val trackedTintLists = Collections.synchronizedMap(WeakHashMap<Drawable, TrackedColorStateList>())
     private val trackedGradientColors = Collections.synchronizedMap(WeakHashMap<GradientDrawable, TrackedColor>())
@@ -282,6 +289,77 @@ internal object SystemAccentHooks {
                 remapSystemUiColor(chain.thisObject as? Resources, id, color)
             }
         }
+
+        installStateColors(api)
+    }
+
+    private fun installStateColors(api: XposedInterface) {
+        fun isAccentToken(name: String) = !name.startsWith("system_accent") && (name.startsWith("control_center_detail_item_") ||
+            name.contains("colorAccent", ignoreCase = true) ||
+            name.contains("color_primary") || name.contains("colorPrimary") || name.contains("_accent"))
+
+        fun mapList(res: Resources, id: Int, list: ColorStateList): ColorStateList {
+            if (id == 0 || (!list.isStateful && !SystemAccentPalette.isHyperOsAccentBlue(list.defaultColor, ""))) return list
+            if (issuedLists.containsKey(list)) return list
+            val name = runCatching { res.getResourceEntryName(id) }.getOrNull() ?: return list
+            if (!isAccentToken(name)) return list
+            val dark = res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+            val tracked = extractAccentColorStateList(list, dark)
+                ?: if (name == "control_center_detail_item_icon1_tint") {
+                    // HyperOS selector fallback when private ColorStateList fields are hidden.
+                    val selected = intArrayOf(android.R.attr.state_selected)
+                    val color = list.getColorForState(selected, list.defaultColor)
+                    if (!SystemAccentPalette.isHyperOsAccentBlue(color, name)) return list
+                    TrackedColorStateList(arrayOf(selected, intArrayOf()), intArrayOf(color, list.defaultColor), dark)
+                } else return list
+            if (tracked.originalColors.none { SystemAccentPalette.isHyperOsAccentBlue(it, name) }) return list
+            return buildRemappedColorStateList(tracked, currentAccent()).also { issuedLists[it] = tracked }
+        }
+
+        // Context delegates to the themed Resources overload. TypedArray may instead
+        // return an inline value, bypassing Resources.getColor entirely.
+        val intType = Int::class.javaPrimitiveType!!
+        val themed = Resources::class.java.getDeclaredMethod("getColorStateList", intType, Resources.Theme::class.java)
+        HookRegistry.intercept(api, themed) { chain ->
+            val list = chain.proceed() as? ColorStateList ?: return@intercept null
+            mapList(chain.thisObject as Resources, chain.getArg(0) as Int, list)
+        }
+        HookRegistry.intercept(api, TypedArray::class.java.getDeclaredMethod("getColorStateList", intType)) { chain ->
+            val list = chain.proceed() as? ColorStateList ?: return@intercept null
+            val array = chain.thisObject as TypedArray
+            mapList(array.resources, array.getResourceId(chain.getArg(0) as Int, 0), list)
+        }
+        HookRegistry.intercept(api, TypedArray::class.java.getDeclaredMethod("getColor", intType, intType)) { chain ->
+            val color = chain.proceed() as Int
+            if (!SystemAccentPalette.isHyperOsAccentBlue(color, "")) return@intercept color
+            val array = chain.thisObject as TypedArray
+            val id = array.getResourceId(chain.getArg(0) as Int, 0)
+            val res = array.resources
+            if (id == 0) return@intercept color
+            val name = runCatching { res.getResourceEntryName(id) }.getOrNull() ?: return@intercept color
+            if (!isAccentToken(name) || !SystemAccentPalette.isHyperOsAccentBlue(color, name)) return@intercept color
+            targetColor(color, currentAccent(), res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+        }
+        val resolve = Resources.Theme::class.java.getDeclaredMethod(
+            "resolveAttribute", intType, TypedValue::class.java, Boolean::class.javaPrimitiveType)
+        HookRegistry.intercept(api, resolve) { chain ->
+            val result = chain.proceed()
+            val out = chain.getArg(1) as TypedValue
+            if (result == true && chain.getArg(0) == android.R.attr.colorAccent &&
+                out.type in TypedValue.TYPE_FIRST_COLOR_INT..TypedValue.TYPE_LAST_COLOR_INT &&
+                SystemAccentPalette.isHyperOsAccentBlue(out.data, "")) {
+                val res = (chain.thisObject as Resources.Theme).resources
+                out.data = targetColor(out.data, currentAccent(), res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+            }
+            result
+        }
+        HookRegistry.intercept(api, ImageView::class.java.getDeclaredMethod("setImageTintList", ColorStateList::class.java)) { chain ->
+            if (inSyntheticUpdate.get() == true) return@intercept chain.proceed()
+            val view = chain.thisObject as ImageView
+            val tracked = (chain.getArg(0) as? ColorStateList)?.let { issuedLists[it] }
+            if (tracked == null) imageLists.remove(view) else imageLists[view] = tracked
+            chain.proceed()
+        }
     }
 
     private fun installDrawableTintHooks(api: XposedInterface) {
@@ -423,6 +501,13 @@ internal object SystemAccentHooks {
     private fun applyTrackedAccent(accent: SystemAccent) {
         inSyntheticUpdate.set(true)
         try {
+            val images = synchronized(imageLists) { imageLists.entries.map { it.key to it.value } }
+            for ((view, tracked) in images) {
+                if (imageLists[view] !== tracked) continue
+                runCatching {
+                    view.imageTintList = buildRemappedColorStateList(tracked, accent).also { issuedLists[it] = tracked }
+                }
+            }
             val tints = synchronized(trackedTints) { trackedTints.entries.map { it.key to it.value } }
             for ((drawable, tracked) in tints) {
                 runCatching {
@@ -515,6 +600,7 @@ internal object SystemAccentHooks {
             }
             return if (hasAccent) TrackedColorStateList(specs, orig, dark) else null
         }
+        if (csl.isStateful) return null // Never collapse a selector to its default color.
         val def = csl.defaultColor
         val resolved = resolveOriginalBlue(def) ?: return null
         return TrackedColorStateList(arrayOf(IntArray(0)), intArrayOf(resolved), dark)

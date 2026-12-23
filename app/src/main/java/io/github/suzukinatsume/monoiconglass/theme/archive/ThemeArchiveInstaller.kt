@@ -1,5 +1,6 @@
 package io.github.suzukinatsume.monoiconglass.theme.archive
 
+import io.github.suzukinatsume.monoiconglass.config.AccentChoice
 import android.content.Context
 import android.os.Process
 import io.github.suzukinatsume.monoiconglass.logging.logw
@@ -70,25 +71,12 @@ object ThemeArchiveInstaller {
 
     internal fun applySystemAccent(
         context: Context,
-        accent: io.github.suzukinatsume.monoiconglass.config.SystemAccent,
+        choice: AccentChoice,
     ): Int {
         val payload = File.createTempFile("monoicon-accent-", ".txt", context.cacheDir)
         return try {
-            payload.writeText(accent.name, Charsets.UTF_8)
+            payload.writeText(choice.encode(), Charsets.UTF_8)
             call(context, "accent-apply", payload).trim().toIntOrNull() ?: 0
-        } finally {
-            payload.delete()
-        }
-    }
-
-    internal fun reconcileSystemAccent(
-        context: Context,
-        accent: io.github.suzukinatsume.monoiconglass.config.SystemAccent,
-    ): Int {
-        val payload = File.createTempFile("monoicon-accent-", ".txt", context.cacheDir)
-        return try {
-            payload.writeText(accent.name, Charsets.UTF_8)
-            call(context, "accent-reconcile", payload).trim().toIntOrNull() ?: 0
         } finally {
             payload.delete()
         }

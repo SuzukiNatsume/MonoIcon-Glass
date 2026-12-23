@@ -1,5 +1,6 @@
 package io.github.suzukinatsume.monoiconglass.theme.archive
 
+import io.github.suzukinatsume.monoiconglass.config.AccentChoice
 import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
@@ -76,7 +77,7 @@ object RootThemeArchive {
             }
             require(verb in setOf("full", "force-full", "update", "restore", "status", "accept", "recoverable", "recover",
                 "reconcile-icon-mode", "refresh-icons", "large-list", "large-apply", "large-restore",
-                "accent-apply", "accent-reconcile", "accent-restore")) { "Unknown root theme operation" }
+                "accent-apply", "accent-restore")) { "Unknown root theme operation" }
             val themeDir = File("/data/system/theme")
             require(themeDir.canonicalFile == themeDir && themeDir.isDirectory) { "HyperOS theme directory unavailable" }
             val stateDir = File("/data/system/monoicon-theme")
@@ -110,20 +111,15 @@ object RootThemeArchive {
                         "large-list", "large-apply", "large-restore" -> largeIcons(verb, stateDir, store, input)
                         "accent-apply" -> {
                             val raw = input.readBytes().toString(Charsets.UTF_8).trim()
-                            val accent = io.github.suzukinatsume.monoiconglass.config.SystemAccent.fromStored(raw)
+                            val choice = AccentChoice.decode(raw)
                             // Scope the priority increase to the explicitly requested root transaction.
                             val previousPriority = android.os.Process.getThreadPriority(android.os.Process.myTid())
                             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
                             try {
-                                RootSystemAccent.apply(stateDir, accent).toString()
+                                RootSystemAccent.apply(stateDir, choice).toString()
                             } finally {
                                 runCatching { android.os.Process.setThreadPriority(previousPriority) }
                             }
-                        }
-                        "accent-reconcile" -> {
-                            val raw = input.readBytes().toString(Charsets.UTF_8).trim()
-                            val accent = io.github.suzukinatsume.monoiconglass.config.SystemAccent.fromStored(raw)
-                            RootSystemAccent.reconcile(stateDir, accent).toString()
                         }
                         "accent-restore" -> {
                             RootSystemAccent.restore(stateDir)

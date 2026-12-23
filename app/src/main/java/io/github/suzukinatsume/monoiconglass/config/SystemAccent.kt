@@ -102,8 +102,8 @@ enum class SystemAccent(
         labelEn = "Graphite",
     );
 
-    val monetStyle: String
-        get() = if (this == GRAPHITE) "MONOCHROMATIC" else "TONAL_SPOT"
+    internal val defaultStyle: MonetStyle
+        get() = if (this == GRAPHITE) MonetStyle.MONOCHROMATIC else MonetStyle.TONAL_SPOT
 
     val swatchArgb: Int get() = (0xFF shl 24) or (swatchRgb and 0xFFFFFF)
 
@@ -141,8 +141,8 @@ internal object SystemAccentPalette {
         "material_blue", "gm2_blue", "google_blue",
     )
 
-    fun monetOverlayJson(accent: SystemAccent, timestampMillis: Long): String =
-        """{"android.theme.customization.color_both":"1","android.theme.customization.color_source":"preset","android.theme.customization.system_palette":"${accent.monetSeedHex}","android.theme.customization.accent_color":"${accent.monetSeedHex}","android.theme.customization.theme_style":"${accent.monetStyle}","_applied_timestamp":$timestampMillis}"""
+    fun monetOverlayJson(accent: SystemAccent, timestampMillis: Long, style: MonetStyle = accent.defaultStyle): String =
+        """{"android.theme.customization.color_both":"1","android.theme.customization.color_source":"preset","android.theme.customization.system_palette":"${accent.monetSeedHex}","android.theme.customization.accent_color":"${accent.monetSeedHex}","android.theme.customization.theme_style":"${style.name}","_applied_timestamp":$timestampMillis}"""
 
     /**
      * Explicit token map for HyperOS MIUIX blue tokens (`miuix_color_blue_*`) and default primary tokens.
@@ -252,5 +252,27 @@ internal object SystemAccentPalette {
             return (av + (bv - av) * f).roundToInt().coerceIn(0, 255)
         }
         return (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+}
+
+// ThemeOverlayController validates theme_style against these seven global variants.
+// Framework-only CONTENT, CLOCK, CLOCK_VIBRANT and CMF fall back to TONAL_SPOT.
+internal enum class MonetStyle(val label: String) {
+    TONAL_SPOT("Tonal Spot"), SPRITZ("Spritz"), VIBRANT("Vibrant"), EXPRESSIVE("Expressive"),
+    RAINBOW("Rainbow"), FRUIT_SALAD("Fruit Salad"), MONOCHROMATIC("Monochromatic");
+
+    companion object {
+        fun parse(value: String?, accent: SystemAccent) = entries.find { it.name == value } ?: accent.defaultStyle
+    }
+}
+
+internal data class AccentChoice(val accent: SystemAccent, val style: MonetStyle = accent.defaultStyle) {
+    fun encode() = "${accent.name}/${style.name}"
+
+    companion object {
+        fun decode(value: String): AccentChoice {
+            val accent = SystemAccent.fromStored(value.substringBefore('/'))
+            return AccentChoice(accent, MonetStyle.parse(value.substringAfter('/', ""), accent))
+        }
     }
 }

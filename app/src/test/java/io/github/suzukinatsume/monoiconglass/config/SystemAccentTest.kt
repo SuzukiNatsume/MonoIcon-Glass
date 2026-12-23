@@ -4,12 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SystemAccentTest {
+    @Test fun allManualStylesSurviveRootTransferWithoutChangingSeed() {
+        assertEquals(7, MonetStyle.entries.size)
+        for (accent in SystemAccent.entries) {
+            assertEquals(AccentChoice(accent), AccentChoice.decode(accent.name))
+            for (style in MonetStyle.entries) {
+                val choice = AccentChoice(accent, style)
+                assertEquals(choice, AccentChoice.decode(choice.encode()))
+                val json = SystemAccentPalette.monetOverlayJson(accent, 42L, style)
+                assertTrue(json.contains(style.name))
+                assertTrue(json.contains(accent.monetSeedHex))
+            }
+        }
+    }
+
     @Test fun eightAccentsIncludeHyperOsDefaultBlueAndGraphiteMonochrome() {
         assertEquals(8, SystemAccent.entries.size)
         assertEquals(0x3482FF, SystemAccent.BLUE.lightPrimaryRgb)
         assertEquals(0x277AF7, SystemAccent.BLUE.darkPrimaryRgb)
         assertEquals(0x4788FF, SystemAccent.BLUE.darkLevel1Rgb)
-        assertEquals("MONOCHROMATIC", SystemAccent.GRAPHITE.monetStyle)
+        assertEquals("MONOCHROMATIC", SystemAccent.GRAPHITE.defaultStyle.name)
         assertEquals(SystemAccent.BLUE, SystemAccent.fromStored(null))
         assertEquals(SystemAccent.BLUE, SystemAccent.fromStored("UNKNOWN"))
         assertEquals(SystemAccent.PURPLE, SystemAccent.fromStored("PURPLE"))

@@ -316,16 +316,32 @@ object ConfigManager {
         readUiString(KEY_APP_ACCENT, "").takeIf { it.isNotEmpty() }?.let(SystemAccent::fromStored)
             ?: systemAccentFromUi()
 
-    fun setSyncedAppAccent(accent: SystemAccent) = writeUiPreference(KEY_APP_ACCENT, accent.name)
+    // Drafts stay in app-local preferences. Hooks only observe committed colors.
+    private val draft = MutableStateFlow(AccentChoice(SystemAccent.BLUE))
+    internal val accentDraft = draft.asStateFlow()
 
-    fun setSystemAccent(accent: SystemAccent) {
-        val previousAccent = systemAccentFromUi()
-        if (previousAccent == accent) return
-        // Existing releases applied the selected accent globally. Preserve that
-        // value before the first live-only edit so startup scans cannot apply it.
-        if (readUiString(KEY_APP_ACCENT, "").isEmpty()) setSyncedAppAccent(previousAccent)
-        mutableSystemAccent.value = accent
-        writeUiPreference(KEY_SYSTEM_ACCENT, accent.name)
+    internal fun appliedChoice(): AccentChoice {
+        val accent = appAccentFromUi()
+        return AccentChoice(accent, MonetStyle.parse(fallbackPrefs?.getString("applied_monet", null), accent))
+    }
+
+    internal fun loadDraft() {
+        val raw = fallbackPrefs?.getString("draft_accent", null)
+        selectDraft(raw?.let(SystemAccent::fromStored) ?: systemAccentFromUi())
+    }
+
+    internal fun selectDraft(accent: SystemAccent, style: MonetStyle? = null) {
+        val key = "draft_monet_${accent.name}"
+        val choice = AccentChoice(accent, style ?: MonetStyle.parse(fallbackPrefs?.getString(key, null), accent))
+        fallbackPrefs?.edit()?.putString("draft_accent", accent.name)?.putString(key, choice.style.name)?.apply()
+        draft.value = choice
+    }
+
+    internal fun commitChoice(choice: AccentChoice) {
+        fallbackPrefs?.edit()?.putString("applied_monet", choice.style.name)?.apply()
+        writeUiPreference(KEY_APP_ACCENT, choice.accent.name)
+        if (systemAccentFromUi() != choice.accent) writeUiPreference(KEY_SYSTEM_ACCENT, choice.accent.name)
+        mutableSystemAccent.value = choice.accent
     }
 
     // ── Liquid Glass icon & shade appearance ──────────────────────────

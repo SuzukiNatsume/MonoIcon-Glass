@@ -443,14 +443,6 @@ internal object HyperOs4ThemeSync {
                 prefs.getString("signature", null) == HyperOs4ThemeRenderer.signature(context)) return true
             val state = at(ThemeSyncStage.CHECK_ARCHIVE) { ThemeArchiveInstaller.status(context) }
             if (!active()) return false
-            if (ConfigManager.isEnabledFromUi() && ConfigManager.appAccentFromUi() == ConfigManager.systemAccentFromUi() &&
-                (SCAN in requests || WALLPAPER in requests)) {
-                runCatching {
-                    ThemeArchiveInstaller.reconcileSystemAccent(context, ConfigManager.appAccentFromUi())
-                }.onFailure {
-                    logw("MonoIcon.Theme", "System accent reconcile failed", it)
-                }
-            }
             fun publishCompletion(state: String) {
                 if (!active()) return
                 report(context, state)

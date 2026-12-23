@@ -1,5 +1,6 @@
 package io.github.suzukinatsume.monoiconglass.hook
 
+import io.github.suzukinatsume.monoiconglass.config.MonetStyle
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -31,6 +32,10 @@ internal class AccentSyncService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || mutableStatus.value != Status.SYNCING) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         val channel = "theme_sync"
         val title = getString(R.string.theme_sync)
         val manager = getSystemService(NotificationManager::class.java)
@@ -48,18 +53,18 @@ internal class AccentSyncService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val desired = ConfigManager.systemAccentFromUi()
+        val desired = ConfigManager.accentDraft.value
         worker.execute {
             val done = runCatching {
                 ThemeArchiveInstaller.applySystemAccent(applicationContext, desired)
-                ConfigManager.setSyncedAppAccent(desired)
-                Log.i(TAG, "Foreground app accent synced to ${desired.name}")
+                ConfigManager.commitChoice(desired)
+                Log.i(TAG, "Foreground app accent synced to ${desired.encode()}")
             }.onFailure { Log.w(TAG, "Foreground app accent sync failed", it) }.isSuccess
             mainExecutor.execute {
                 if (!active) return@execute
                 mutableStatus.value = when {
                     !done -> Status.FAILED
-                    desired == ConfigManager.systemAccentFromUi() -> Status.SYNCED
+                    desired == ConfigManager.accentDraft.value -> Status.SYNCED
                     else -> Status.PENDING
                 }
                 stopSelfResult(startId)
@@ -94,20 +99,21 @@ internal class AccentSyncService : Service() {
 
         fun init(context: Context) {
             context.getSystemService(JobScheduler::class.java)?.cancel(RETIRED_IDLE_JOB)
+            ConfigManager.loadDraft()
             selectionChanged()
         }
 
         fun selectionChanged() {
             if (mutableStatus.value == Status.SYNCING) return
-            mutableStatus.value = if (ConfigManager.systemAccentFromUi() == ConfigManager.appAccentFromUi()) {
+            mutableStatus.value = if (ConfigManager.accentDraft.value == ConfigManager.appliedChoice()) {
                 Status.SYNCED
             } else Status.PENDING
         }
 
-        fun select(accent: io.github.suzukinatsume.monoiconglass.config.SystemAccent) {
+        fun select(accent: io.github.suzukinatsume.monoiconglass.config.SystemAccent, style: MonetStyle? = null) {
             if (!UserThemeOperation.acquire(UserThemeOperation.Kind.ACCENT)) return
             try {
-                ConfigManager.setSystemAccent(accent)
+                ConfigManager.selectDraft(accent, style)
                 selectionChanged()
             } finally {
                 UserThemeOperation.release(UserThemeOperation.Kind.ACCENT)

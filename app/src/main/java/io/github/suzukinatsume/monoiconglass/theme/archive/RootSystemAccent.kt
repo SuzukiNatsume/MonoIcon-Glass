@@ -1,5 +1,6 @@
 package io.github.suzukinatsume.monoiconglass.theme.archive
 
+import io.github.suzukinatsume.monoiconglass.config.AccentChoice
 import android.content.Context
 import android.content.om.FabricatedOverlay
 import android.content.om.OverlayIdentifier
@@ -222,7 +223,8 @@ internal object RootSystemAccent {
     )
 
     /** Apply one of the 8 accents to all HyperOS system apps + AOSP/Google Monet palette. Returns count of overlaid packages. */
-    fun apply(stateDir: File, accent: SystemAccent): Int {
+    fun apply(stateDir: File, choice: AccentChoice): Int {
+        val accent = choice.accent
         val om = overlayManager()
         val reflect = OverlayReflect()
         val existing = discoverExistingOverlays(om, stateDir)
@@ -297,58 +299,10 @@ internal object RootSystemAccent {
         File(stateDir, ACTIVE_RECORD).writeText(accent.name)
 
         // Align AOSP / Google Material You accent color via Monet preset overlay
-        val monetJson = SystemAccentPalette.monetOverlayJson(accent, System.currentTimeMillis())
+        val monetJson = SystemAccentPalette.monetOverlayJson(accent, System.currentTimeMillis(), choice.style)
         writeSecureSetting(MONET_KEY, monetJson)
 
         return installedNames.size
-    }
-
-    /**
-     * Fast idempotent check executed on boot (`SCAN`) and wallpaper changes (`WALLPAPER`).
-     * Re-applies fabricated overlays if cleared by a reboot/safe-mode recovery, and keeps
-     * Monet `theme_customization_overlay_packages` aligned if a wallpaper change reset it.
-     */
-    fun reconcile(stateDir: File, accent: SystemAccent): Int {
-        val activeFile = File(stateDir, ACTIVE_RECORD)
-        if (!activeFile.isFile && accent == SystemAccent.BLUE) return 0
-        val om = overlayManager()
-        val live = discoverLiveOverlays(om)
-        if (accent == SystemAccent.BLUE) {
-            val existing = discoverExistingOverlays(om, stateDir)
-            if (existing.isNotEmpty()) {
-                unregisterOverlays(om, OverlayReflect(), existing)
-                File(stateDir, OVERLAYS_RECORD).writeText("")
-            }
-            ensureMonetSynced(stateDir, accent)
-            return 0
-        }
-        val retiredSystemUi = live.filter { (_, name) ->
-            name == "${OVERLAY_PREFIX}miui.systemui.plugin" || name == "${OVERLAY_PREFIX}com.android.systemui"
-        }
-        if (retiredSystemUi.isNotEmpty()) {
-            unregisterOverlays(om, OverlayReflect(), retiredSystemUi)
-        }
-        val activeMatches = activeFile.isFile && activeFile.readText().trim() == accent.name
-        val settingsPresent = (OVERLAY_OWNER to "${OVERLAY_PREFIX}com.android.settings") in live
-        if (!activeMatches || !settingsPresent) {
-            return apply(stateDir, accent)
-        }
-        ensureMonetSynced(stateDir, accent)
-        return live.size - retiredSystemUi.size
-    }
-
-    private fun ensureMonetSynced(stateDir: File, accent: SystemAccent) {
-        val backup = File(stateDir, MONET_BACKUP)
-        if (!backup.isFile) {
-            val current = readSecureSetting(MONET_KEY)
-            backup.writeText(current ?: "__ABSENT__")
-        }
-        val current = readSecureSetting(MONET_KEY)
-        val expectedPalette = "\"android.theme.customization.system_palette\":\"${accent.monetSeedHex}\""
-        val expectedStyle = "\"android.theme.customization.theme_style\":\"${accent.monetStyle}\""
-        if (current == null || expectedPalette !in current || expectedStyle !in current) {
-            writeSecureSetting(MONET_KEY, SystemAccentPalette.monetOverlayJson(accent, System.currentTimeMillis()))
-        }
     }
 
     /** Remove all fabricated accent overlays and restore the user's original Monet secure setting. */
