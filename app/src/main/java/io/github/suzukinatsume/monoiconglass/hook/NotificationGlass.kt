@@ -407,6 +407,7 @@ internal object NotificationGlassHook {
                 ?: runCatching {
                     blends.getDeclaredField(name).apply { isAccessible = true }.get(instance)
                 }.getOrNull()
+            val mediaSelected = token("CC_MIPLAY_PANEL_ACTIVE_BIONICS_COLORS")
             val whiteTokens = activeWhiteTokenNames.mapNotNull(::token)
             if (whiteTokens.isEmpty()) return@runCatching
 
@@ -490,6 +491,14 @@ internal object NotificationGlassHook {
                         if (view != null) {
                             if (token != null && whiteTokens.any { it === token }) {
                                 activeWhiteBlendViews[view] = true
+                                if (token === mediaSelected) {
+                                    view.post {
+                                        if (view in activeWhiteBlendViews && glassEnabled) {
+                                            blurPipeline?.recheckSlider(view)
+                                            android.util.Log.i("MonoIcon.Glass", "Media selected ${view.javaClass.name} managed=${view in managedViews} shared=${blurPipeline?.insideSharedControlCenter(view)}")
+                                        }
+                                    }
+                                }
                                 if (view !in managedViews) {
                                     runCatching { blurPipeline?.ensureBlendViewBypassesSharedContainer(view) }
                                 }

@@ -431,9 +431,16 @@ internal class NotificationCoverSheetController(private val onWallpaperReady: ()
         if (receiverRegistered) return
         receiverRegistered = true
         runCatching {
-            val filter = IntentFilter(Intent.ACTION_WALLPAPER_CHANGED)
+            val filter = IntentFilter(Intent.ACTION_WALLPAPER_CHANGED).apply { addAction(Intent.ACTION_USER_PRESENT) }
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                        // Screen-off may evict the wallpaper texture. Warm the existing bitmap
+                        // without decoding it again or making the shade visible on keyguard.
+                        cachedWallpaper?.takeUnless { it.isRecycled }?.prepareToDraw()
+                        refreshWallpaperIfNeeded(appContext)
+                        return
+                    }
                     refreshWallpaperIfNeeded(appContext, force = true)
                 }
             }

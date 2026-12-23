@@ -195,6 +195,7 @@ internal class GlassBlurPipeline(
             runCatching {
                 val source = getter.invoke(view) as? View
                 val mode = getViewBlurMode?.invoke(view) as? Int ?: return@runCatching
+                android.util.Log.i("MonoIcon.Glass", "Recheck ${view.javaClass.simpleName} mode=$mode source=${source?.javaClass?.simpleName} shade=${source === shade}")
                 if (source === shade || !GlassSurfacePolicy.canRepairSliderSource(
                         mode, source == null, source != null && source in sharedContainers &&
                             GlassSurfacePolicy.isControlCenterContainer(source.javaClass.name)
