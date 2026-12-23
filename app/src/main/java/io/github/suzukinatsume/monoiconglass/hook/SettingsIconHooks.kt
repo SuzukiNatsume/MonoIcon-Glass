@@ -60,20 +60,8 @@ internal object SettingsIconHooks {
                 val rendered = runCatching {
                     val view = chain.thisObject as ImageView
                     val screen = screens[owner(view.context)]
-                    if (screen == null) {
-                        savedBackgrounds.remove(view)?.let { view.background = it }
-                        return@runCatching false
-                    }
+                    if (screen == null) return@runCatching false
                     val key = artwork(view, screen.page) ?: return@runCatching false
-                    // Some HyperOS menu slots (notably Sound -> Notifications) place their colored
-                    // icon tile in `view.background`, which View.draw paints before ImageView.onDraw.
-                    // Clear and remember it so the original tile never bleeds under translucent glass.
-                    val bg = view.background
-                    if (bg != null) {
-                        savedBackgrounds.putIfAbsent(view, bg)
-                        view.background = null
-                        view.invalidate()
-                    }
                     val variant = if (screen.mode == GlassMode.LIGHT && !screen.night) "LIGHT_DAY" else screen.mode.name
                     val path = "assets/menu/${variant}_$key.png"
                     val filter = IconTintFilter.create(screen.tint, screen.mode)
@@ -92,6 +80,15 @@ internal object SettingsIconHooks {
                             copy
                         }
                     }
+                    // Some HyperOS menu slots (notably Sound -> Notifications) place their colored
+                    // icon tile in `view.background`, which View.draw paints before ImageView.onDraw.
+                    // Clear and remember it so the original tile never bleeds under translucent glass.
+                    val bg = view.background
+                    if (bg != null) {
+                        savedBackgrounds[view] = bg
+                        view.background = null
+                        view.invalidate()
+                    }
                     val cw = view.width - view.paddingLeft - view.paddingRight
                     val ch = view.height - view.paddingTop - view.paddingBottom
                     val (x, y, side) = if (cw > 0 && ch > 0) {
@@ -105,7 +102,11 @@ internal object SettingsIconHooks {
                     (chain.getArg(0) as Canvas).drawBitmap(bitmap, null, Rect(x, y, x + side, y + side), paint)
                     true
                 }.getOrDefault(false)
-                if (rendered) null else chain.proceed()
+                if (rendered) null else {
+                    val image = chain.thisObject as ImageView
+                    savedBackgrounds.remove(image)?.let { if (image.background == null) image.background = it }
+                    chain.proceed()
+                }
             }
         }
     }
@@ -136,7 +137,8 @@ internal object SettingsIconHooks {
                 return@repeat
             }
             // Never search across adjacent rows, particularly the account header.
-            if (parent.height > view.height * 3 || parent.javaClass.name.contains("RecyclerView")) return null
+            if (parent.javaClass.name.contains("RecyclerView")) return null
+            if (page != Page.LOCK && parent.height > view.height * 3) return null
             fun title(id: Int) = (parent.findViewById<android.view.View>(id) as? TextView)?.text?.toString()
             // The account header on Settings home uses android:id/icon too. Its
             // display name can be identical to a menu title, so exclude summary rows.

@@ -401,7 +401,13 @@ internal object NotificationGlassHook {
     private fun installActiveWhiteTracking(api: XposedInterface, loader: ClassLoader) {
         if (activeWhitePluginLoaders.containsKey(loader)) return
         runCatching {
-            val blends = loader.loadClass("miui.systemui.util.MiuiColorBlendToken")
+            val blends = try {
+                loader.loadClass("miui.systemui.util.MiuiColorBlendToken")
+            } catch (_: ClassNotFoundException) {
+                // SystemUI and its plugin use distinct loaders. Avoid throwing on each frame.
+                activeWhitePluginLoaders[loader] = false
+                return@runCatching
+            }
             val instance = blends.getField("INSTANCE").get(null)
             fun token(name: String) = runCatching { blends.getMethod("get$name").invoke(instance) }.getOrNull()
                 ?: runCatching {
@@ -495,7 +501,6 @@ internal object NotificationGlassHook {
                                     view.post {
                                         if (view in activeWhiteBlendViews && glassEnabled) {
                                             blurPipeline?.recheckSlider(view)
-                                            android.util.Log.i("MonoIcon.Glass", "Media selected ${view.javaClass.name} managed=${view in managedViews} shared=${blurPipeline?.insideSharedControlCenter(view)}")
                                         }
                                     }
                                 }
@@ -564,6 +569,8 @@ internal object NotificationGlassHook {
         val setMiGlassMethod = View::class.java.getDeclaredMethod("setMiGlass", FloatArray::class.java)
         HookRegistry.intercept(api, setMiGlassMethod) { chain ->
             val view = chain.thisObject as? View ?: return@intercept chain.proceed()
+            // AOD clock animations continue during fingerprint wake and share the shade window.
+            if (view.javaClass.name.startsWith("com.miui.clock.")) return@intercept chain.proceed()
             val profile = chain.getArg(0) as? FloatArray
             if (profile?.size != 42 || !main.looper.isCurrentThread) {
                 if (main.looper.isCurrentThread && managedViews.remove(view) != null) {

@@ -76,6 +76,9 @@ internal object SystemAccentHooks {
                 HookRegistry.intercept(api, setBlend) { chain ->
                     if (inSyntheticUpdate.get() == true) return@intercept chain.proceed()
                     val view = chain.thisObject as? View
+                    if (isSystemUi && view?.javaClass?.name?.startsWith("com.miui.clock.") == true) {
+                        return@intercept chain.proceed()
+                    }
                     val raw = chain.getArg(0) as? ArrayList<*>
                     val accent = currentAccent()
                     if (isSystemUi) maybeScheduleSync(accent)

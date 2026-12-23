@@ -41,6 +41,23 @@ internal class GlassShadeBackdrop(
         private set
     var lastIsKeyguard = false
         private set
+    private var hasCombinedState = false
+    private var framePending = false
+    private val updateFrame = android.view.Choreographer.FrameCallback {
+        framePending = false
+        runCatching {
+            if (hasCombinedState) syncCoverSheetAndBackdrop() else pollShadeStateFromController()
+        }
+    }
+
+    // The combined flow and up to three provider writes describe one display frame.
+    // Keep the latest complete tuple, including switch progress when both ratios stay at 1.
+    private fun requestBackdropFrame() {
+        if (framePending) return
+        framePending = true
+        android.view.Choreographer.getInstance().postFrameCallback(updateFrame)
+    }
+
     private var lastShadeScale = -1f
     private var lastCoverMode = false
 
@@ -145,7 +162,8 @@ internal class GlassShadeBackdrop(
                                 lastCtrlRatio = c
                                 lastIsSwitching = sw
                                 lastSwitchProgress = sp
-                                runCatching { syncCoverSheetAndBackdrop() }
+                                hasCombinedState = true
+                                requestBackdropFrame()
                             }
                             if (main.looper.isCurrentThread) applyState() else main.post { applyState() }
                         }
@@ -167,7 +185,7 @@ internal class GlassShadeBackdrop(
                         else -> ShadeProviderKind.COMBINED
                     }
                     (viewField.get(provider) as? View)?.let { shadeViews[it] = kind }
-                    runCatching { pollShadeStateFromController() }
+                    if (!hasCombinedState) requestBackdropFrame()
                 }
                 chain.proceed()
             }
@@ -210,7 +228,8 @@ internal class GlassShadeBackdrop(
             lastIsKeyguard = readKeyguardShowing(ctrlObj)
             val shadeWindow = unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? ViewGroup
             val notifPanel = unwrapLazy(runCatching { fNotifPanelView?.get(ctrlObj) }.getOrNull()) as? ViewGroup
-            panelView = notifPanel ?: shadeWindow
+            // Keep wallpaper stationary while the notification container slides horizontally.
+            panelView = shadeWindow ?: notifPanel
             appCtx = runCatching { fAppContext?.get(ctrlObj) as? Context }.getOrNull() ?: panelView?.context
         }
         coverSheet.update(
