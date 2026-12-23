@@ -224,6 +224,7 @@ internal object NotificationGlassHook {
             ctrlBlurPercent = { ctrlBlur },
             notifTintPercent = { notifTint },
             isLockscreenBackdropEnabled = { lockscreenBackdrop },
+            onBlendSourceChanged = { old, new -> blurPipeline?.rebindControlBlends(old, new) },
             onCoverSheetModeChanged = { useCover, active ->
                 if (!useCover && active && notifTint >= 0 && notifBlur == 100) {
                     runCatching {
@@ -260,7 +261,7 @@ internal object NotificationGlassHook {
                 isCoverSheetActive = { backdrop.isCoverSheetActive() },
                 isLockscreenBackdropEnabled = { lockscreenBackdrop },
                 isKeyguardShowing = { backdrop.lastIsKeyguard },
-                combinedShadeContainer = { backdrop.combinedShadeContainer() },
+                controlBlendSource = { backdrop.controlBlendSource() },
                 isShadeView = { it in backdrop.shadeViews },
                 isManagedView = { it in managedViews },
                 shadeScaleFor = { view ->
@@ -659,7 +660,7 @@ internal object NotificationGlassHook {
                         pipeline.watchBlendAttachment(view)
                     }
                     if (chain.getArg(0) == null && pipeline.insideSharedControlCenter(view)) {
-                        val stockShade = backdrop.combinedShadeContainer()
+                        val stockShade = backdrop.controlBlendSource()
                         if (stockShade != null && view !in backdrop.shadeViews && !pipeline.isSharedContainer(view)) {
                             pipeline.watchBlendAttachment(view)
                             pipeline.bypassedBlendViews[view] = true

@@ -22,6 +22,7 @@ internal class GlassShadeBackdrop(
     private val ctrlBlurPercent: () -> Int,
     private val notifTintPercent: () -> Int,
     private val isLockscreenBackdropEnabled: () -> Boolean,
+    private val onBlendSourceChanged: (View, View) -> Unit,
     private val onCoverSheetModeChanged: (useCover: Boolean, active: Boolean) -> Unit,
     private val onShadeScaleChanged: () -> Unit,
 ) {
@@ -83,7 +84,12 @@ internal class GlassShadeBackdrop(
     fun isCoverSheetActiveFor(view: View): Boolean =
         isLockscreenBackdropEnabled() && !lastIsKeyguard && coverSheet.isBackingView(view)
 
-    fun combinedShadeContainer(): View? {
+    // Keyguard disables the combined window blur and uses a dedicated Control Center provider.
+    fun controlBlendSource(): View? {
+        if (lastIsKeyguard) {
+            shadeViews.entries.firstOrNull { it.value == ShadeProviderKind.CONTROL_CENTER && it.key.isAttachedToWindow }
+                ?.let { return it.key }
+        }
         shadeViews.entries.firstOrNull { it.value == ShadeProviderKind.COMBINED }?.key?.let { return it }
         val ctrlObj = shadeController ?: return null
         return unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? View
@@ -225,7 +231,15 @@ internal class GlassShadeBackdrop(
         var panelView: ViewGroup? = null
         var appCtx: Context? = null
         if (ctrlObj != null) {
-            lastIsKeyguard = readKeyguardShowing(ctrlObj)
+            val locked = readKeyguardShowing(ctrlObj)
+            if (lastIsKeyguard != locked) {
+                val previous = controlBlendSource()
+                lastIsKeyguard = locked
+                val current = controlBlendSource()
+                if (previous != null && current != null && previous !== current) {
+                    onBlendSourceChanged(previous, current)
+                }
+            }
             val shadeWindow = unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? ViewGroup
             val notifPanel = unwrapLazy(runCatching { fNotifPanelView?.get(ctrlObj) }.getOrNull()) as? ViewGroup
             // Keep wallpaper stationary while the notification container slides horizontally.

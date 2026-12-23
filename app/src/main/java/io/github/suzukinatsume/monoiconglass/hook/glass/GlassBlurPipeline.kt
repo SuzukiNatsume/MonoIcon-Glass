@@ -22,7 +22,7 @@ internal class GlassBlurPipeline(
     private val isCoverSheetActive: () -> Boolean,
     private val isLockscreenBackdropEnabled: () -> Boolean,
     private val isKeyguardShowing: () -> Boolean,
-    private val combinedShadeContainer: () -> View?,
+    private val controlBlendSource: () -> View?,
     private val isShadeView: (View) -> Boolean,
     private val isManagedView: (View) -> Boolean,
     private val shadeScaleFor: (View) -> Float,
@@ -163,7 +163,7 @@ internal class GlassBlurPipeline(
             return
         }
         if (!insideSharedControlCenter(view)) return
-        val stockShade = combinedShadeContainer() ?: return
+        val stockShade = controlBlendSource() ?: return
         val vbm = runCatching { getViewBlurMode?.invoke(view) as? Int }.getOrNull() ?: 0
         if (vbm <= 0) return
         watchBlendAttachment(view)
@@ -191,7 +191,7 @@ internal class GlassBlurPipeline(
                 isManagedView(view) || isShadeView(view) || view in sharedContainers) return@postOnAnimation
             val choose = chooseContainer ?: return@postOnAnimation
             val getter = getContainer ?: return@postOnAnimation
-            val shade = combinedShadeContainer() ?: return@postOnAnimation
+            val shade = controlBlendSource() ?: return@postOnAnimation
             runCatching {
                 val source = getter.invoke(view) as? View
                 val mode = getViewBlurMode?.invoke(view) as? Int ?: return@runCatching
@@ -212,7 +212,7 @@ internal class GlassBlurPipeline(
 
     private fun bypassExistingBlendDescendants(root: View) {
         val choose = chooseContainer ?: return
-        val stockShade = combinedShadeContainer() ?: return
+        val stockShade = controlBlendSource() ?: return
         val getter = getContainer ?: return
         fun walk(v: View) {
             if (v !== root && v in sharedContainers) return
@@ -233,13 +233,30 @@ internal class GlassBlurPipeline(
         walk(root)
     }
 
+    fun rebindControlBlends(old: View, new: View) {
+        val choose = chooseContainer ?: return
+        if (applying) return
+        applying = true
+        try {
+            bypassedBlendViews.keys.toList().forEach { view ->
+                if (insideSharedControlCenter(view) && !isManagedView(view) && !isShadeView(view)) {
+                    runCatching {
+                        if (getContainer?.invoke(view) === old) choose.invoke(view, new)
+                    }
+                }
+            }
+        } finally {
+            applying = false
+        }
+    }
+
     private fun restoreBypassedProgressViews() {
         val choose = chooseContainer ?: return
         bypassedBlendViews.keys.toList().forEach { v ->
             if (insideSharedControlCenter(v)) return@forEach
             bypassedBlendViews.remove(v)
             runCatching {
-                val stock = combinedShadeContainer()
+                val stock = controlBlendSource()
                 if (stock != null && getContainer?.invoke(v) === stock) choose.invoke(v, null)
             }
         }
