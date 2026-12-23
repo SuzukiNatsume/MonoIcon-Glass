@@ -377,6 +377,27 @@ internal object NotificationGlassHook {
         }
     }.getOrNull()
 
+    // HyperOS temporarily binds the slider to mirrorBlurProvider during a drag.
+    // Let the holder complete its own material/disabled-state updates before resolving
+    // the sampling source. Never overwrite the OEM fill or the drag mirror itself.
+    private fun installSliderSampling(api: XposedInterface, loader: ClassLoader) {
+        val holder = loader.loadClass("miui.systemui.controlcenter.panel.main.recyclerview.ToggleSliderViewHolder")
+        val update = holder.getDeclaredMethod("updateBlendBlur", Boolean::class.javaPrimitiveType)
+        val mirror = holder.getMethod("getInMirror")
+        val binding = holder.getMethod("getBinding")
+        val progress = binding.returnType.getDeclaredField("progress").apply { isAccessible = true }
+        HookRegistry.intercept(api, update) { chain ->
+            val result = chain.proceed()
+            val target = chain.thisObject ?: return@intercept result
+            if (glassEnabled && main.looper.isCurrentThread) runCatching {
+                val view = progress.get(binding.invoke(target)) as View
+                val pipeline = blurPipeline ?: return@runCatching
+                if (mirror.invoke(target) == false) pipeline.recheckSlider(view)
+            }
+            result
+        }
+    }
+
     private fun installActiveWhiteTracking(api: XposedInterface, loader: ClassLoader) {
         if (activeWhitePluginLoaders.containsKey(loader)) return
         runCatching {
@@ -483,6 +504,8 @@ internal object NotificationGlassHook {
                     }
                 }
             }
+            runCatching { installSliderSampling(api, loader) }
+                .onFailure { android.util.Log.w("SukaGlass", "Slider sampling hook unavailable", it) }
             activeWhitePluginLoaders[loader] = true
         }
     }

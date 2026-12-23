@@ -179,6 +179,37 @@ internal class GlassBlurPipeline(
         }
     }
 
+    private val sliderChecks = java.util.WeakHashMap<View, Boolean>()
+
+    fun recheckSlider(view: View) {
+        watchBlendAttachment(view)
+        if (!view.isAttachedToWindow || sliderChecks.put(view, true) != null) return
+        // Coalesce multiple style writes; a subsequent drag may already own the source.
+        view.postOnAnimation {
+            sliderChecks.remove(view)
+            if (!view.isAttachedToWindow || applying || !insideSharedControlCenter(view) ||
+                isManagedView(view) || isShadeView(view) || view in sharedContainers) return@postOnAnimation
+            val choose = chooseContainer ?: return@postOnAnimation
+            val getter = getContainer ?: return@postOnAnimation
+            val shade = combinedShadeContainer() ?: return@postOnAnimation
+            runCatching {
+                val source = getter.invoke(view) as? View
+                val mode = getViewBlurMode?.invoke(view) as? Int ?: return@runCatching
+                if (source === shade || !GlassSurfacePolicy.canRepairSliderSource(
+                        mode, source == null, source != null && source in sharedContainers &&
+                            GlassSurfacePolicy.isControlCenterContainer(source.javaClass.name)
+                    )) return@runCatching
+                applying = true
+                try {
+                    choose.invoke(view, shade)
+                    bypassedBlendViews[view] = true
+                } finally {
+                    applying = false
+                }
+            }
+        }
+    }
+
     private fun bypassExistingBlendDescendants(root: View) {
         val choose = chooseContainer ?: return
         val stockShade = combinedShadeContainer() ?: return

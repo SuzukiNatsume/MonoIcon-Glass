@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NotificationGlassTest {
+    @Test fun sliderSamplingPreservesMirrorAndDisabledModes() {
+        assertTrue(GlassSurfacePolicy.canRepairSliderSource(1, implicit = true, sharedSource = false))
+        assertTrue(GlassSurfacePolicy.canRepairSliderSource(1, implicit = false, sharedSource = true))
+        assertFalse(GlassSurfacePolicy.canRepairSliderSource(1, implicit = false, sharedSource = false))
+        assertFalse(GlassSurfacePolicy.canRepairSliderSource(0, implicit = true, sharedSource = false))
+    }
+
+    @Test fun sliderProgressIsNeverManagedAsGlassBeforeTokenBinding() {
+        fun classify(id: String) = GlassSurfacePolicy.classifyNames(
+            "miui.systemui.widget.View", id, listOf("miui.systemui.controlcenter.widget.ToggleSliderView"),
+            false, false, false, false, FloatArray(42),
+        )
+        assertEquals(GlassSurface.IGNORED, classify("progress"))
+        assertEquals(GlassSurface.CONTROL_CENTER_L1, classify("progress_bg"))
+    }
+
     @Test fun blendBypassRequiresAnActiveControlCenterAncestor() {
         val cc = "miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl"
         val stack = "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout"

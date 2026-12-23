@@ -79,6 +79,9 @@ internal object GlassSurfacePolicy {
         "v_progress_bg",
     )
 
+    fun canRepairSliderSource(mode: Int, implicit: Boolean, sharedSource: Boolean): Boolean =
+        mode > 0 && (implicit || sharedSource)
+
     fun isDismissButton(name: String) = name == "com.miui.systemui.widget.CircleAndTickAnimView"
 
     fun isPanelClass(name: String): Boolean = panelKindForClass(name) != null
@@ -185,6 +188,9 @@ internal object GlassSurfacePolicy {
 
         // 2. Never touch native active/highlighted states (white tiles, selected list items,
         //    active Mute/DND buttons, active slider progress fills).
+        if (entryName == "progress" && ancestorClasses.contains(
+                "miui.systemui.controlcenter.widget.ToggleSliderView"
+            )) return GlassSurface.IGNORED
         if (isTrackedActiveWhite) return GlassSurface.IGNORED
         if (profile != null && isActivatedGlassProfile(profile)) return GlassSurface.IGNORED
 
