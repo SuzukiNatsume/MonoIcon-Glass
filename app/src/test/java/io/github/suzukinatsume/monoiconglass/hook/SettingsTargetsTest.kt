@@ -14,6 +14,18 @@ class SettingsTargetsTest {
             File("src/main/res/values/arrays.xml").readText()).map { it.groupValues[1] }.toSet())
     }
 
+    @Test fun lockPageAlsoOpensInSubSettings() {
+        val pkg = SettingsTargets.SETTINGS
+        val host = "$pkg.SubSettings"
+        val lock = "$pkg.security.MiuiSecurityAndPrivacySettings"
+        assertEquals(Page.LOCK, SettingsTargets.page(pkg, host, lock))
+        assertEquals(Page.LOCK, SettingsTargets.page(pkg, "$pkg.MiuiSecuritySettingsActivity"))
+        assertNull(SettingsTargets.page(pkg, host, "$pkg.wifi.WifiSettings"))
+        assertNull(SettingsTargets.page(pkg, host, lock + "Detail"))
+        assertNull(SettingsTargets.page("other", host, lock))
+        assertNull(SettingsTargets.page(pkg, "$pkg.OtherActivity", lock))
+    }
+
     @Test fun onlyExactPages() {
         for (page in Page.entries) {
             assertEquals(page, SettingsTargets.page(page.host, page.activity))

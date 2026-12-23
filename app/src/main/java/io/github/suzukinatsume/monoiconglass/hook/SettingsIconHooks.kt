@@ -42,7 +42,11 @@ internal object SettingsIconHooks {
                 val previous = screens.remove(host)
                 runCatching {
                     if (host.packageName != pkg || !ConfigManager.isEnabled()) return@runCatching
-                    val page = SettingsTargets.page(pkg, host.javaClass.name) ?: return@runCatching
+                    val activity = host.javaClass.name
+                    val fragment = if (activity == SettingsTargets.SUB_SETTINGS) {
+                        host.intent?.getStringExtra(":settings:show_fragment")
+                    } else null
+                    val page = SettingsTargets.page(pkg, activity, fragment) ?: return@runCatching
                     val appearance = ConfigManager.glassAppearanceForHooks()
                     val mode = appearance.resolve(host) ?: return@runCatching
                     val tint = if (appearance.isTinted) ConfigManager.iconTintForHooks() else null

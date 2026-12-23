@@ -27,8 +27,14 @@ internal object SettingsTargets {
     val recommended = hosts + setOf("system", "com.android.systemui")
     fun eligible(pkg: String) = pkg in hosts
 
-    fun page(pkg: String, activity: String): Page? =
-        Page.entries.firstOrNull { it.host == pkg && it.activity == activity }
+    const val SUB_SETTINGS = "$SETTINGS.SubSettings"
+
+    fun page(pkg: String, activity: String, fragment: String? = null): Page? {
+        // The Settings home shortcut can open the same lock page in a generic host.
+        if (pkg == SETTINGS && activity == SUB_SETTINGS &&
+            fragment == "$SETTINGS.security.MiuiSecurityAndPrivacySettings") return Page.LOCK
+        return Page.entries.firstOrNull { it.host == pkg && it.activity == activity }
+    }
 
     fun packages(context: Context) = hosts.filter {
         runCatching { context.packageManager.getApplicationInfo(it, 0).enabled }.getOrDefault(false)
