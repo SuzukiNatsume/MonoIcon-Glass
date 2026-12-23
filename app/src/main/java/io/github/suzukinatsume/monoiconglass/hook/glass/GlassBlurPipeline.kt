@@ -87,7 +87,31 @@ internal class GlassBlurPipeline(
     private val sharedContainers = java.util.WeakHashMap<View, LocalState>()
     private val appliedSharedStyles = java.util.WeakHashMap<View, SharedStyle>()
     private val attachWatched = java.util.WeakHashMap<View, Boolean>()
-    internal val bypassedBlendViews = java.util.WeakHashMap<View, Boolean>()
+    private val lockedBlends = java.util.WeakHashMap<View, java.lang.ref.WeakReference<View>>()
+    private val unlockedBlends = java.util.WeakHashMap<View, java.lang.ref.WeakReference<View>>()
+
+    fun trackControlBlend(view: View, source: View) {
+        val bindings = if (isKeyguardShowing()) lockedBlends else unlockedBlends
+        bindings[view] = java.lang.ref.WeakReference(source)
+    }
+
+    // RecyclerView can park selected rows off-window through multiple lock transitions.
+    // Only undo our own binding, never an explicit mirror or another native source.
+    fun releaseControlBlend(view: View) {
+        val locked = lockedBlends.remove(view)?.get()
+        val unlocked = unlockedBlends.remove(view)?.get()
+        if (locked == null && unlocked == null) return
+        val previous = applying
+        applying = true
+        try {
+            runCatching {
+                val current = getContainer?.invoke(view) ?: return@runCatching
+                if (current === locked || current === unlocked) chooseContainer?.invoke(view, null)
+            }
+        } finally {
+            applying = previous
+        }
+    }
 
     // RecyclerView binds blend modes before a new row has a parent. Resolve ownership
     // only after attachment, when the actual shared ancestor and native source are known.
@@ -101,7 +125,7 @@ internal class GlassBlurPipeline(
             }
             runCatching { ensureBlendViewBypassesSharedContainer(v) }
         }
-        override fun onViewDetachedFromWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) = releaseControlBlend(v)
     }
 
     fun watchBlendAttachment(view: View) {
@@ -173,7 +197,7 @@ internal class GlassBlurPipeline(
         applying = true
         try {
             runCatching { choose.invoke(view, stockShade) }
-                .onSuccess { bypassedBlendViews[view] = true }
+                .onSuccess { trackControlBlend(view, stockShade) }
         } finally {
             applying = false
         }
@@ -202,7 +226,7 @@ internal class GlassBlurPipeline(
                 applying = true
                 try {
                     choose.invoke(view, shade)
-                    bypassedBlendViews[view] = true
+                    trackControlBlend(view, shade)
                 } finally {
                     applying = false
                 }
@@ -222,7 +246,7 @@ internal class GlassBlurPipeline(
                     watchBlendAttachment(v)
                     if (getter.invoke(v) == null) {
                         choose.invoke(v, stockShade)
-                        bypassedBlendViews[v] = true
+                        trackControlBlend(v, stockShade)
                     }
                 }
             }
@@ -233,32 +257,23 @@ internal class GlassBlurPipeline(
         walk(root)
     }
 
-    fun rebindControlBlends(old: View, new: View) {
-        val choose = chooseContainer ?: return
+    fun resetControlBlends() {
         if (applying) return
         applying = true
         try {
-            bypassedBlendViews.keys.toList().forEach { view ->
-                if (insideSharedControlCenter(view) && !isManagedView(view) && !isShadeView(view)) {
-                    runCatching {
-                        if (getContainer?.invoke(view) === old) choose.invoke(view, new)
-                    }
-                }
-            }
+            (lockedBlends.keys + unlockedBlends.keys).forEach(::releaseControlBlend)
+            // Also cover rows whose blend token changed while the panel was hidden.
+            sharedContainers.keys.toList().filter {
+                it.isAttachedToWindow && GlassSurfacePolicy.isControlCenterContainer(it.javaClass.name)
+            }.forEach(::bypassExistingBlendDescendants)
         } finally {
             applying = false
         }
     }
 
     private fun restoreBypassedProgressViews() {
-        val choose = chooseContainer ?: return
-        bypassedBlendViews.keys.toList().forEach { v ->
-            if (insideSharedControlCenter(v)) return@forEach
-            bypassedBlendViews.remove(v)
-            runCatching {
-                val stock = controlBlendSource()
-                if (stock != null && getContainer?.invoke(v) === stock) choose.invoke(v, null)
-            }
+        (lockedBlends.keys + unlockedBlends.keys).forEach {
+            if (!insideSharedControlCenter(it)) releaseControlBlend(it)
         }
     }
 

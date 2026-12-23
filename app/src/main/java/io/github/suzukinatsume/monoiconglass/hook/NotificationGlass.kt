@@ -224,7 +224,7 @@ internal object NotificationGlassHook {
             ctrlBlurPercent = { ctrlBlur },
             notifTintPercent = { notifTint },
             isLockscreenBackdropEnabled = { lockscreenBackdrop },
-            onBlendSourceChanged = { old, new -> blurPipeline?.rebindControlBlends(old, new) },
+            onBlendSourceChanged = { blurPipeline?.resetControlBlends() },
             onCoverSheetModeChanged = { useCover, active ->
                 if (!useCover && active && notifTint >= 0 && notifBlur == 100) {
                     runCatching {
@@ -510,7 +510,6 @@ internal object NotificationGlassHook {
                                 }
                             } else {
                                 activeWhiteBlendViews.remove(view)
-                                blurPipeline?.bypassedBlendViews?.remove(view)
                             }
                         }
                         result
@@ -603,7 +602,7 @@ internal object NotificationGlassHook {
             managedViews[view] = surface
             syncDismissColors(view, glassEnabled)
             if (originalProfiles[view] !== profile) originalProfiles[view] = profile.copyOf()
-            blurPipeline?.bypassedBlendViews?.remove(view)
+            blurPipeline?.releaseControlBlend(view)
 
             val next = runCatching {
                 if (!glassEnabled) return@runCatching profile
@@ -663,7 +662,7 @@ internal object NotificationGlassHook {
                         val stockShade = backdrop.controlBlendSource()
                         if (stockShade != null && view !in backdrop.shadeViews && !pipeline.isSharedContainer(view)) {
                             pipeline.watchBlendAttachment(view)
-                            pipeline.bypassedBlendViews[view] = true
+                            pipeline.trackControlBlend(view, stockShade)
                             return@intercept chain.proceed(arrayOf<Any?>(stockShade))
                         }
                     }

@@ -22,7 +22,7 @@ internal class GlassShadeBackdrop(
     private val ctrlBlurPercent: () -> Int,
     private val notifTintPercent: () -> Int,
     private val isLockscreenBackdropEnabled: () -> Boolean,
-    private val onBlendSourceChanged: (View, View) -> Unit,
+    private val onBlendSourceChanged: () -> Unit,
     private val onCoverSheetModeChanged: (useCover: Boolean, active: Boolean) -> Unit,
     private val onShadeScaleChanged: () -> Unit,
 ) {
@@ -84,16 +84,23 @@ internal class GlassShadeBackdrop(
     fun isCoverSheetActiveFor(view: View): Boolean =
         isLockscreenBackdropEnabled() && !lastIsKeyguard && coverSheet.isBackingView(view)
 
-    // Keyguard disables the combined window blur and uses a dedicated Control Center provider.
-    fun controlBlendSource(): View? {
-        if (lastIsKeyguard) {
-            shadeViews.entries.firstOrNull { it.value == ShadeProviderKind.CONTROL_CENTER && it.key.isAttachedToWindow }
-                ?.let { return it.key }
-        }
-        shadeViews.entries.firstOrNull { it.value == ShadeProviderKind.COMBINED }?.key?.let { return it }
-        val ctrlObj = shadeController ?: return null
-        return unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? View
+    // Never fall through to the other state's provider while SystemUI is attaching.
+    fun controlBlendSource(): View? =
+        if (lastIsKeyguard) lockedControlSource() else unlockedControlSource()
+
+    private fun lockedControlSource(): View? =
+        shadeViews.entries.firstOrNull {
+            it.value == ShadeProviderKind.CONTROL_CENTER && it.key.isAttachedToWindow
+        }?.key
+
+    private fun unlockedControlSource(): View? {
+        val window = shadeController?.let { unwrapLazy(runCatching { fShadeWindowView?.get(it) }.getOrNull()) as? View }
+        return window?.takeIf { it.isAttachedToWindow } ?: shadeViews.entries.firstOrNull {
+            it.value == ShadeProviderKind.COMBINED && it.key.isAttachedToWindow
+        }?.key
     }
+
+    private var lastSource = java.lang.ref.WeakReference<View>(null)
 
     fun effectiveShadeScale(kind: ShadeProviderKind): Float = when (kind) {
         ShadeProviderKind.NOTIFICATION ->
@@ -190,7 +197,9 @@ internal class GlassShadeBackdrop(
                             ShadeProviderKind.CONTROL_CENTER
                         else -> ShadeProviderKind.COMBINED
                     }
-                    (viewField.get(provider) as? View)?.let { shadeViews[it] = kind }
+                    (viewField.get(provider) as? View)?.let {
+                        if (shadeViews.put(it, kind) != kind) requestBackdropFrame()
+                    }
                     if (!hasCombinedState) requestBackdropFrame()
                 }
                 chain.proceed()
@@ -232,13 +241,12 @@ internal class GlassShadeBackdrop(
         var appCtx: Context? = null
         if (ctrlObj != null) {
             val locked = readKeyguardShowing(ctrlObj)
-            if (lastIsKeyguard != locked) {
-                val previous = controlBlendSource()
-                lastIsKeyguard = locked
-                val current = controlBlendSource()
-                if (previous != null && current != null && previous !== current) {
-                    onBlendSourceChanged(previous, current)
-                }
+            val changed = lastIsKeyguard != locked
+            lastIsKeyguard = locked
+            val source = controlBlendSource()
+            if (changed || lastSource.get() !== source) {
+                lastSource = java.lang.ref.WeakReference(source)
+                onBlendSourceChanged()
             }
             val shadeWindow = unwrapLazy(runCatching { fShadeWindowView?.get(ctrlObj) }.getOrNull()) as? ViewGroup
             val notifPanel = unwrapLazy(runCatching { fNotifPanelView?.get(ctrlObj) }.getOrNull()) as? ViewGroup
