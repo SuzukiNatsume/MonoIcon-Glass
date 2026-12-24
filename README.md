@@ -22,7 +22,7 @@ SukaIcon 基于 [MonoIcon](https://github.com/Jerrey-liang/MonoIcon) 构建，�
 
 ## 安装与使用
 
-1. 从 [Release 页面](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest) 下载并安装 APK（包名 `io.github.suzukinatsume.monoiconglass`，可覆盖安装同签名旧版；HyperOS 3 用户请保留 [3.0.4](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/tag/v3.0.4)）。
+1. 从 [Release 页面](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/latest) 下载并安装 APK（包名 `me.suzuki.sukaicon`，可覆盖安装同签名旧版；HyperOS 3 用户请保留 [3.0.4](https://github.com/SuzukiNatsume/MonoIcon-Glass/releases/tag/v3.0.4)）。
 2. 在 LSPosed 中启用 SukaIcon，勾选「系统界面」和「系统框架」，首次启用「系统框架」后重启手机。系统桌面无需加入作用域。
 3. 打开 SukaIcon 并授予 Root 权限。「启用模块」默认开启，主页可一键申请「设置及关联应用图标」的推荐 LSPosed 作用域，也可在右上角随时手动「重启 SystemUI」。
 4. 在「图标样式」中独立调整 Liquid Glass 外观、8 种系统强调色、以及通知中心 / 控制中心液态玻璃与锁屏背景帘幕。

@@ -75,7 +75,7 @@
         <!-- libxposed 模块初始化 ContentProvider（框架提供，处理 SEND_BINDER） -->
         <provider
             android:name="io.github.libxposed.service.XposedProvider"
-            android:authorities="io.github.suzukinatsume.monoiconglass.XposedService"
+            android:authorities="me.suzuki.sukaicon.XposedService"
             android:exported="true"
             android:enabled="true" />
         <meta-data

@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** SystemUI remains available after the module settings process exits. */
 internal object HyperOs4SystemEvents {
     private val registered = AtomicBoolean()
-    private const val MODULE = "io.github.suzukinatsume.monoiconglass"
+    private const val MODULE = "me.suzuki.sukaicon"
 
     fun install(api: XposedInterface) {
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)

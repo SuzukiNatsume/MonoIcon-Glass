@@ -26,7 +26,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.suzukinatsume.monoiconglass"
+        applicationId = "me.suzuki.sukaicon"
         // Android 15 (API 35) and newer only — the miuix-blur glass engine needs the
         // AGSL runtime-shader path (API 33+) and we no longer ship a fallback.
         minSdk = 35

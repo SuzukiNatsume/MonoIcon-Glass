@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Bounded, read-only diagnostic snapshots sent by the actual hooked process. No root or remote-pref writes. */
 object HookDiagnostics {
-    internal const val MODULE = "io.github.suzukinatsume.monoiconglass"
+    internal const val MODULE = "me.suzuki.sukaicon"
     internal const val AUTHORITY = "$MODULE.hook.diagnostics"
     internal const val METHOD_REPORT = "report"
     internal const val EXTRA_SNAPSHOT = "snapshot"

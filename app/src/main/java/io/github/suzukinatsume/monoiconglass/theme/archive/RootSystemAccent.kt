@@ -187,7 +187,7 @@ internal object RootSystemAccent {
         // updating FRROs on miui.systemui.plugin triggers PluginManagerImpl to destroy & hot-reload
         // ControlCenter, freezing pull-down for ~30s. SystemUI & Control Center accent colors are
         // instead recolored live in-process via SystemAccentHooks with zero restart or freeze.
-        if (pkg == "android" || pkg == "io.github.suzukinatsume.monoiconglass" ||
+        if (pkg == "android" || pkg == "me.suzuki.sukaicon" ||
             pkg == "com.android.systemui" || pkg == "miui.systemui.plugin") return false
         // Google apps already follow Monet (theme_customization_overlay_packages) and have brand blues.
         if (pkg.startsWith("com.google.")) return false

@@ -21,7 +21,7 @@ class HyperOs4ExportInstrumentedTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(context.cacheDir, "hyperos4-test-system-icons")
         try {
-            val missing = "io.github.suzukinatsume.monoiconglass.uninstalled"
+            val missing = "me.suzuki.sukaicon.uninstalled"
             val settings = HyperOs4RenderSettings.current(context).copy(iconSet = ThemeIconSet.DARK)
             val icons = HyperOs4ThemeRenderer.render(context, directory, setOf(context.packageName, missing), settings)!!
             assertTrue(icons.getValue(missing).isEmpty())
